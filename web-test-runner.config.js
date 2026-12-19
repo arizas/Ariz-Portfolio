@@ -177,6 +177,11 @@ export default {
           }
         });
 
+        // Asked in the background by the front page's card, which no test waits
+        // for: answered here, as a live request outliving its page ends the run.
+        await ctx.route('https://arizgateway.fly.dev/api/accounting/*/status', (route) =>
+          route.fulfill({ status: 404, json: { error: 'no live status in tests' } }).catch(() => { }));
+
         await ctx.route('https://mainnet.neardata.xyz/v0/block/*', async (route) => {
           const url = route.request().url();
           const pathParts = url.split('/');

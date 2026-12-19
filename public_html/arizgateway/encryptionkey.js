@@ -147,6 +147,17 @@ export async function repoExists() {
     return true;
 }
 
+/**
+ * Which version of the encrypted store the gateway holds, without reading it:
+ * it changes with every push. Null when there is no store.
+ */
+export async function storeVersion() {
+    const res = await storeFetch('/refs', { cache: 'no-store' });
+    if (res.status === 404) return null;
+    if (!res.ok) throw new Error(`probing encrypted store failed: ${res.status}`);
+    return res.headers.get('etag');
+}
+
 // The DEK is held in memory for the session; opt-in persistence below.
 let _dek = null;
 

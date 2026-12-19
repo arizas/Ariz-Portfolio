@@ -27,7 +27,7 @@ export function fakeWallet(accountId, { hedged = false } = {}) {
 
 // In-memory mock of the gateway's /store/me wraps + refs-probe endpoints.
 export function mockStore() {
-    const state = { wraps: new Map(), refsExists: false, unauthorized: false };
+    const state = { wraps: new Map(), refsExists: false, refsEtag: '"v1"', unauthorized: false };
     const realFetch = window.fetch;
     window.fetch = async (url, init = {}) => {
         const u = String(url);
@@ -36,7 +36,7 @@ export function mockStore() {
         const path = u.slice(`${arizgatewayhost}/store/me`.length);
         if (path === '/refs') {
             return state.refsExists
-                ? new Response(new Uint8Array([1]), { status: 200 })
+                ? new Response(new Uint8Array([1]), { status: 200, headers: { etag: state.refsEtag } })
                 : new Response('{"error":"not found"}', { status: 404 });
         }
         const wrapMatch = path.match(/^\/keys\/([0-9a-f]{32})$/);

@@ -2,7 +2,7 @@ import { syncWithGateway } from '../storage/sync-actions.js';
 import { getAccessToken, hasFreshToken, isSignedIn } from '../arizgateway/arizgatewayaccess.js';
 import { repoExists } from '../arizgateway/encryptionkey.js';
 import { getUpdateTimes } from '../storage/domainobjectstore.js';
-import { countSignatures, oldestUpdate, planDailyUpdate, runDailyUpdate } from './daily-update.js';
+import { checkForNews, countSignatures, oldestUpdate, planDailyUpdate, runDailyUpdate } from './daily-update.js';
 import { modal, modalAlert } from '../ui/modal.js';
 import { redirectProgress } from '../ui/progress-bar.js';
 import { escapeHtml } from '../util/escape-html.js';
@@ -25,6 +25,9 @@ export function describeTime(iso, now = new Date()) {
     if (days === 1) return `Yesterday ${time}`;
     return `${at.toLocaleDateString()} (${days} days ago)`;
 }
+
+/** describeTime, for the middle of a sentence. */
+export const describeTimeInText = (iso) => describeTime(iso).replace(/^[TYN]/, (c) => c.toLowerCase());
 
 /** What a finished step has to say. */
 export function describeResult(step, state, detail = {}) {
@@ -116,7 +119,24 @@ customElements.define('daily-update', class extends HTMLElement {
             return;
         }
         this.render();
+        // Not waited for: the card works without the answer.
+        this.newsPromise = this.describeNews();
         await this.describeSignatures();
+    }
+
+    /** Say on the rows what the gateway has that this device does not. */
+    async describeNews(check = checkForNews) {
+        const plan = this.plan;
+        const news = await check(plan);
+        // An update started, or the card was drawn again, while asking.
+        if (!news || this.hasRun || this.plan !== plan) return;
+        const say = (name, text) => {
+            const state = this.steps.get(name)?.state;
+            if (state) state.textContent = [text, state.textContent].filter(Boolean).join('. ');
+        };
+        if (news.otherDevices !== null) say('get', news.otherDevices ? 'New changes' : 'Nothing new');
+        if (news.newer.length > 0) say('transactions', `Newer data for ${plural(news.newer.length, 'account')}`);
+        else if (news.unknown.length === 0) say('transactions', 'Nothing new');
     }
 
     /**
@@ -208,6 +228,7 @@ customElements.define('daily-update', class extends HTMLElement {
     }
 
     render() {
+        this.hasRun = false;
         const { loaded, notLoaded, confidential, synced, times } = this.plan;
         this.innerHTML = /*html*/`
         <div class="card shadow-sm mb-4"><div class="card-body">
@@ -232,7 +253,7 @@ customElements.define('daily-update', class extends HTMLElement {
         this.querySelector('#updatenotes').hidden = notes.length === 0;
 
         const at = oldestUpdate(this.plan);
-        this.setTitle(at ? `Last updated: ${describeTime(at).replace(/^[TY]/, (c) => c.toLowerCase())}` : 'Update your data');
+        this.setTitle(at ? `Last updated: ${describeTimeInText(at)}` : 'Update your data');
         this.querySelector('#updatebutton').addEventListener('click', () => this.update());
     }
 
@@ -283,9 +304,11 @@ customElements.define('daily-update', class extends HTMLElement {
         }
     }
 
+    /** @returns {Promise<number>} how many steps were done */
     async update() {
-        if (this.running) return;
+        if (this.running) return 0;
         this.running = true;
+        this.hasRun = true;
         const button = this.querySelector('#updatebutton');
         button.disabled = true;
         button.textContent = 'Updating…';
@@ -320,5 +343,6 @@ customElements.define('daily-update', class extends HTMLElement {
         else this.setTitle('Updated just now');
         this.plan.times = await getUpdateTimes();
         if (signInError && this.isConnected) await modalAlert('Could not sign in', signInError.message ?? signInError);
+        return states.size - left;
     }
 });

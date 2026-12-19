@@ -4,7 +4,7 @@
 import { getCachedTokenMetadata, cacheTokenMetadata } from '../storage/token-metadata-cache.js';
 import { fetchFtMetadata } from './rpc.js';
 import { getIntentsTokenMetadata } from './intents-tokens.js';
-import { arizgatewayhost, isSignedIn, getAccessToken } from '../arizgateway/arizgatewayaccess.js';
+import { arizgatewayhost, fetchFromArizGateway, isSignedIn, getAccessToken } from '../arizgateway/arizgatewayaccess.js';
 
 // In-memory cache for token metadata fetched during this session
 // Keyed by contract ID, values are {symbol, decimals}
@@ -207,6 +207,17 @@ export async function fetchRawAccountingExport(accountId) {
     }
 
     return data;
+}
+
+/**
+ * When the gateway last changed its data for an account, without downloading
+ * it; null if it has none. Never asks the wallet: throws when there is no valid
+ * sign-in.
+ */
+export async function fetchAccountingUpdatedAt(accountId) {
+    const status = await fetchFromArizGateway(`/api/accounting/${encodeURIComponent(accountId)}/status`,
+        { interactive: false, showProgress: false });
+    return status?.dataRange?.updatedAt ?? null;
 }
 
 export async function fetchAccountingExportJSON(accountId) {

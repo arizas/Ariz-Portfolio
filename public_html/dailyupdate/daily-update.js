@@ -4,8 +4,9 @@
 import { fetchAccountsFromExport, fetchConfidentialForAccount } from '../accounts/account-actions.js';
 import { getAccountId, hasFreshToken } from '../arizgateway/arizgatewayaccess.js';
 import { currentDek, hasPersistedDek } from '../arizgateway/encryptionkey.js';
-import { getAccounts, getUpdateTimes, hasStoredConfidentialHistory, hasStoredRecords } from '../storage/domainobjectstore.js';
-import { ensureSignedIn, isSyncedDevice, syncWithGateway } from '../storage/sync-actions.js';
+import { fetchAccountingUpdatedAt } from '../near/accounting-export.js';
+import { getAccounts, getStoredRecordsFileInfo, getUpdateTimes, hasStoredConfidentialHistory, hasStoredRecords } from '../storage/domainobjectstore.js';
+import { ensureSignedIn, hasChangesFromOtherDevices, isSyncedDevice, syncWithGateway } from '../storage/sync-actions.js';
 
 /**
  * What an update covers.
@@ -41,14 +42,63 @@ export async function countSignatures({ confidential, synced }) {
     return signatures;
 }
 
+/**
+ * Is there anything new to get? Asks the gateway without downloading, and
+ * without the wallet: with no valid sign-in nothing is asked. Only about
+ * accounts loaded before. What confidential accounts did cannot be known
+ * without a signature, so it is not part of the answer.
+ *
+ * @returns {Promise<{otherDevices: boolean|null, newer: string[], unknown: string[]}|null>}
+ *   `newer` are accounts the gateway has changed its data for since they were
+ *   loaded, `unknown` those that gave no answer. Null when nothing was asked.
+ */
+export async function checkForNews({ loaded, synced }, {
+    updatedAt = fetchAccountingUpdatedAt,
+    storedUpdatedAt = async (account) => (await getStoredRecordsFileInfo(account))?.updatedAt,
+    otherDevices = hasChangesFromOtherDevices,
+} = {}) {
+    if (!hasFreshToken()) return null;
+    const newer = [];
+    const unknown = [];
+    const [changes] = await Promise.all([
+        synced ? otherDevices().catch(() => null) : null,
+        ...loaded.map(async (account) => {
+            try {
+                const [there, here] = await Promise.all([updatedAt(account), storedUpdatedAt(account)]);
+                if (!there || !here) unknown.push(account);
+                else if (Date.parse(there) > Date.parse(here)) newer.push(account);
+            } catch {
+                unknown.push(account);
+            }
+        }),
+    ]);
+    return { otherDevices: changes, newer, unknown };
+}
+
+const HOUR = 3_600_000;
+
+/**
+ * Are figures from `at` worth a reminder? From an earlier day, but not from
+ * just before midnight: the gateway itself looks for news every eight hours.
+ */
+export function isFromEarlierDay(at, now = new Date()) {
+    if (!at) return true;
+    return new Date(at).toDateString() !== now.toDateString() && now - new Date(at) > 8 * HOUR;
+}
+
 /** The oldest time any part of the plan was updated; null if one has no time recorded. */
-export function oldestUpdate({ loaded, confidential, times }) {
-    const all = [
+export function oldestUpdate(plan) {
+    const all = updateTimes(plan);
+    if (all.length === 0 || all.some((at) => !at)) return null;
+    return all.reduce((oldest, at) => (at < oldest ? at : oldest));
+}
+
+/** When each part of the plan was last updated; undefined where not recorded. */
+export function updateTimes({ loaded, confidential, times }) {
+    return [
         ...loaded.map((account) => times[account]?.transactions),
         ...confidential.map((account) => times[account]?.confidential),
     ];
-    if (all.length === 0 || all.some((at) => !at)) return null;
-    return all.reduce((oldest, at) => (at < oldest ? at : oldest));
 }
 
 const defaultActions = { ensureSignedIn, syncWithGateway, fetchAccountsFromExport, fetchConfidentialForAccount, getUpdateTimes };

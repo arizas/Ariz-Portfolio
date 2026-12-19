@@ -3,9 +3,9 @@
 
 import { exists, git_init, git_clone, configure_user, set_remote, sync, commit_all, readdir, push, restartGitWorker, gitWorkerControlled } from './gitstorage.js';
 import { modal } from '../ui/modal.js';
-import { getAccessToken, getAccountId, isSignedIn, loginToArizGateway } from '../arizgateway/arizgatewayaccess.js';
+import { getAccessToken, getAccountId, hasFreshToken, isSignedIn, loginToArizGateway } from '../arizgateway/arizgatewayaccess.js';
 import { configureEgitKey, waitForController } from '../arizgateway/encryptedsync.js';
-import { currentDek, persistCurrentDek, loadPersistedDek } from '../arizgateway/encryptionkey.js';
+import { currentDek, persistCurrentDek, loadPersistedDek, storeVersion } from '../arizgateway/encryptionkey.js';
 
 /**
  * The pre-signature explainer shown before the first key unlock of a session:
@@ -78,6 +78,31 @@ export async function isSyncedDevice() {
     return exists('.git');
 }
 
+const SYNCED_VERSION_KEY = 'ariz_synced_store_version';
+
+/** Remember which version of the store this device now has. */
+async function rememberStoreVersion() {
+    // Not knowing it only means the next check cannot tell.
+    localStorage.removeItem(SYNCED_VERSION_KEY);
+    try {
+        const version = await storeVersion();
+        if (version) localStorage.setItem(SYNCED_VERSION_KEY, version);
+    } catch (e) {
+        console.warn('could not read the store version', e);
+    }
+}
+
+/**
+ * Has another device saved anything since this one synchronized? Null when that
+ * is not known. Never asks the wallet.
+ */
+export async function hasChangesFromOtherDevices() {
+    const synced = localStorage.getItem(SYNCED_VERSION_KEY);
+    if (!synced || !hasFreshToken()) return null;
+    const version = await storeVersion();
+    return version ? version !== synced : null;
+}
+
 /**
  * One synchronize: sign in, unlock the key, then commit, fetch, merge and
  * push - or clone, on a device with nothing in it.
@@ -138,5 +163,6 @@ export async function syncWithGateway({ onProgress = () => { } } = {}) {
         onProgress('Exchanging changes with the gateway. The first answer can take a while…');
         autoResolved = (await sync()).autoResolved;
     }
+    await rememberStoreVersion();
     return { cancelled: false, autoResolved };
 }
