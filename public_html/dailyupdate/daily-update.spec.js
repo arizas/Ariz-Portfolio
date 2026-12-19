@@ -198,13 +198,36 @@ describe('daily update', () => {
             __setTestWallet(null);
         });
 
-        it('shows nothing on a device with no data, or with accounts never loaded', async () => {
+        it('offers to get the data on an empty device, and says when that did not work', async () => {
             card = await mount();
-            expect(card.innerHTML).to.equal('');
-            card.remove();
+            expect(card.querySelector('#updatebutton')).to.equal(null);
+            expect(card.querySelector('#getdatabutton').hidden).to.equal(false);
+            const message = () => card.querySelector('#startmessage').textContent;
+            await card.getData(async () => { throw new Error('<b>no network</b>'); });
+            expect(message()).to.equal('Could not get your data: <b>no network</b>');
+            await card.getData(async () => ({ cancelled: true, autoResolved: [] }));
+            expect(message()).to.equal('');
+            await card.getData(async () => ({ cancelled: false, autoResolved: [] }));
+            expect(message()).to.contain('no data to get');
+            expect(isProgressBarVisible()).to.equal(false);
+        });
+
+        it('points to the Accounts page when accounts are added but never loaded', async () => {
             await setAccounts(['new.near', '']);
             card = await mount();
-            expect(card.innerHTML).to.equal('');
+            expect(card.querySelector('#getdatabutton').hidden).to.equal(true);
+            expect(card.textContent).to.contain('Go to Accounts');
+        });
+
+        it('shows the update once the data has arrived', async () => {
+            await setAccounts([]);
+            card = await mount();
+            await card.getData(async () => {
+                await setAccounts(['a.near']);
+                await writeAccountingRecords('a.near', { version: 2, records: [] });
+                return { cancelled: false, autoResolved: [] };
+            });
+            expect(card.querySelector('#updatebutton')).to.not.equal(null);
         });
 
         it('covers only what was set up before, and says what it leaves out', async () => {

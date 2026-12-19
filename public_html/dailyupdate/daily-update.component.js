@@ -1,3 +1,4 @@
+import { syncWithGateway } from '../storage/sync-actions.js';
 import { isSignedIn } from '../arizgateway/arizgatewayaccess.js';
 import { getUpdateTimes } from '../storage/domainobjectstore.js';
 import { countSignatures, oldestUpdate, planDailyUpdate, runDailyUpdate } from './daily-update.js';
@@ -70,8 +71,9 @@ export function askToSign(account, number, total) {
 
 /**
  * The card on the front page that does the daily routine with one button.
- * Shows nothing until someone is signed in and there is an account whose data
- * has been loaded before.
+ * Shows nothing until someone is signed in. On a device with nothing to update
+ * yet it offers the way to get there instead: the data from another device, or
+ * the Accounts page.
  * Light DOM: it lives in the app's shadow root, whose styles it uses.
  */
 customElements.define('daily-update', class extends HTMLElement {
@@ -108,9 +110,63 @@ customElements.define('daily-update', class extends HTMLElement {
             console.error('daily update: could not read the store', e);
             return;
         }
-        if (this.plan.loaded.length + this.plan.confidential.length === 0) return;
+        if (this.plan.loaded.length + this.plan.confidential.length === 0) {
+            this.renderStart();
+            return;
+        }
         this.render();
         await this.describeSignatures();
+    }
+
+    /** Signed in, with nothing loaded here yet. */
+    renderStart() {
+        const hasAccounts = this.plan.accounts.length > 0;
+        this.innerHTML = /*html*/`
+        <div class="card shadow-sm mb-4"><div class="card-body">
+            <h4 class="mb-1" id="updatetitle"></h4>
+            <p class="text-muted" id="updatesubtitle"></p>
+            <div class="d-flex flex-wrap gap-2">
+                <button class="btn btn-success" id="getdatabutton">Get my data</button>
+                <button class="btn btn-outline-secondary" id="accountsbutton"></button>
+            </div>
+            <div class="mt-3 text-break" id="startmessage"></div>
+        </div></div>`;
+        const getData = this.querySelector('#getdatabutton');
+        // With accounts added here, synchronizing would save them rather than
+        // fetch anything: what is missing is their data.
+        getData.hidden = hasAccounts;
+        this.querySelector('#accountsbutton').textContent = hasAccounts ? 'Go to Accounts' : 'Add accounts';
+        if (hasAccounts) this.setTitle('Your accounts have no data yet', 'Load them from the server on the Accounts page.');
+        else this.setTitle('No data on this device yet', 'Already using Ariz on another device? Get your data from there. If not, add your accounts.');
+        getData.addEventListener('click', () => this.getData());
+        this.querySelector('#accountsbutton').addEventListener('click', () => window.goToPage('accounts'));
+    }
+
+    /** The first synchronize of this device: downloads the encrypted store. */
+    async getData(sync = syncWithGateway) {
+        if (this.running) return;
+        this.running = true;
+        const button = this.querySelector('#getdatabutton');
+        const message = this.querySelector('#startmessage');
+        button.disabled = true;
+        message.textContent = 'Getting your data. Keep this tab open…';
+        redirectProgress((value, text) => {
+            if (value !== null && text) message.textContent = text;
+        });
+        let outcome;
+        try {
+            outcome = (await sync()).cancelled ? '' : 'There was no data to get for this account. Add your accounts to start.';
+        } catch (e) {
+            console.error(e);
+            outcome = `Could not get your data: ${e?.message ?? e}`;
+        } finally {
+            redirectProgress(null);
+            this.running = false;
+        }
+        await this.refresh();
+        // Still nothing here: say why.
+        const left = this.querySelector('#startmessage');
+        if (left) left.textContent = outcome;
     }
 
     render() {

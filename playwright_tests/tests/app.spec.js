@@ -107,7 +107,7 @@ test("the front page updates the loaded accounts with one button", async ({ page
   await page.addInitScript(() => localStorage.setItem('ariz_gateway_access_token',
     JSON.stringify({ token: 'test-token', accountId: 'tx-page-test.near', issuedAt: Date.now() })));
   await page.goto("/");
-  await expect(page.locator("daily-update")).toBeEmpty();
+  await expect(page.locator("daily-update").getByRole('button', { name: 'Get my data' })).toBeVisible();
 
   await navigateTo(page, 'Accounts');
   await page.getByRole('button', { name: 'Add account' }).click();
