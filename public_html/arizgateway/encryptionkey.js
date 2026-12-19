@@ -139,7 +139,8 @@ async function putWrap(wrapId, blob) {
     return true;
 }
 
-async function repoExists() {
+/** Does the signed-in account have data in the encrypted store? */
+export async function repoExists() {
     const res = await storeFetch('/refs');
     if (res.status === 404) return false;
     if (!res.ok) throw new Error(`probing encrypted store failed: ${res.status}`);

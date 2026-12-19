@@ -121,13 +121,14 @@ class AppNearNumbersComponent extends HTMLElement {
         loginButton.addEventListener('click', async () => {
             // near-connect resolves in-page (no redirect), so refresh the label
             // once the login/logout settles.
-            if (await isSignedIn()) {
+            const signingIn = !(await isSignedIn());
+            if (!signingIn) {
                 await logout();
             } else {
                 await loginToArizGateway();
             }
             await refreshLoginButton();
-            await this.shadowRoot.querySelector('daily-update')?.refresh();
+            await this.shadowRoot.querySelector('daily-update')?.refresh({ signingIn });
         });
         refreshLoginButton();
 

@@ -103,13 +103,14 @@ test("the front page updates the loaded accounts with one button", async ({ page
   await setupApiMocks(page);
   // The live gateway would answer 401 to the token below, which signs out.
   await page.route('https://arizgateway.fly.dev/api/prices/**/*', (route) => route.fulfill({ json: {} }));
+  // Nothing stored for this account: a new user.
+  await page.route('https://arizgateway.fly.dev/store/me/refs', (route) => route.fulfill({ status: 404 }));
   // A signed-in browser: the token is all the gateway calls need.
   await page.addInitScript(() => localStorage.setItem('ariz_gateway_access_token',
     JSON.stringify({ token: 'test-token', accountId: 'tx-page-test.near', issuedAt: Date.now() })));
   await page.goto("/");
-  await expect(page.locator("daily-update").getByRole('button', { name: 'Get my data' })).toBeVisible();
-
-  await navigateTo(page, 'Accounts');
+  await expect(page.locator("daily-update")).toContainText('Add your accounts to start');
+  await page.locator("daily-update").getByRole('button', { name: 'Add accounts' }).click();
   await page.getByRole('button', { name: 'Add account' }).click();
   await page.getByRole('textbox').fill(TEST_ACCOUNT);
   await page.getByRole('button', { name: 'load from server' }).click();

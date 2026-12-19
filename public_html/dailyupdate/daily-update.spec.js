@@ -2,6 +2,7 @@ import { countSignatures, oldestUpdate, planDailyUpdate, runDailyUpdate } from '
 import { describeResult, describeTime } from './daily-update.component.js';
 import { ACCESS_TOKEN_SESSION_STORAGE_KEY, __setTestWallet } from '../arizgateway/arizgatewayaccess.js';
 import { __clearDekForTests } from '../arizgateway/encryptionkey.js';
+import { mockStore } from '../arizgateway/encryptionkey.mock.js';
 import { getUpdateTimes, setAccounts, setUpdateTime, writeAccountingRecords, writeConfidentialIntentsHistory } from '../storage/domainobjectstore.js';
 import { mergeJsonText } from '../storage/jsonmerge.js';
 import { isProgressBarVisible, redirectProgress, setProgressbarValue } from '../ui/progress-bar.js';
@@ -185,20 +186,52 @@ describe('daily update', () => {
             return card;
         };
         let card;
+        let store;
         const signIn = () => localStorage.setItem(ACCESS_TOKEN_SESSION_STORAGE_KEY, JSON.stringify({ token: 't', issuedAt: Date.now() }));
         const signOut = () => localStorage.removeItem(ACCESS_TOKEN_SESSION_STORAGE_KEY);
         beforeEach(() => {
             // A wallet with no account: signed in or not is up to the token.
             __setTestWallet({ getAccounts: async () => [] });
             signIn();
+            store = mockStore();
         });
         afterEach(() => {
             card?.remove();
+            store.restore();
             signOut();
             __setTestWallet(null);
         });
 
+        const offered = () => ['getdatabutton', 'accountsbutton'].filter((id) => !card.querySelector(`#${id}`).hidden);
+
+        it('an empty device is offered its stored data, or sent to add accounts when there is none', async () => {
+            await setAccounts([]);
+            store.refsExists = true;
+            card = await mount();
+            expect(offered()).to.deep.equal(['getdatabutton']);
+            store.refsExists = false;
+            await card.refresh();
+            expect(offered()).to.deep.equal(['accountsbutton']);
+            expect(card.textContent).to.contain('Add your accounts to start');
+        });
+
+        it('opening the page never asks the wallet; signing in does, and a refusal leaves both ways open', async () => {
+            signOut();
+            let asked = 0;
+            __setTestWallet({
+                getAccounts: async () => [{ accountId: 'a.near' }],
+                signMessage: async () => { asked++; throw new Error('refused'); },
+            });
+            card = await mount();
+            expect(asked).to.equal(0);
+            expect(offered()).to.deep.equal(['getdatabutton', 'accountsbutton']);
+            await card.refresh({ signingIn: true });
+            expect(asked).to.equal(1);
+            expect(offered()).to.deep.equal(['getdatabutton', 'accountsbutton']);
+        });
+
         it('offers to get the data on an empty device, and says when that did not work', async () => {
+            store.refsExists = true;
             card = await mount();
             expect(card.querySelector('#updatebutton')).to.equal(null);
             expect(card.querySelector('#getdatabutton').hidden).to.equal(false);

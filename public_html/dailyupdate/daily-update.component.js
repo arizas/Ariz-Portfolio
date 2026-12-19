@@ -1,5 +1,6 @@
 import { syncWithGateway } from '../storage/sync-actions.js';
-import { isSignedIn } from '../arizgateway/arizgatewayaccess.js';
+import { getAccessToken, hasFreshToken, isSignedIn } from '../arizgateway/arizgatewayaccess.js';
+import { repoExists } from '../arizgateway/encryptionkey.js';
 import { getUpdateTimes } from '../storage/domainobjectstore.js';
 import { countSignatures, oldestUpdate, planDailyUpdate, runDailyUpdate } from './daily-update.js';
 import { modal, modalAlert } from '../ui/modal.js';
@@ -82,9 +83,9 @@ customElements.define('daily-update', class extends HTMLElement {
     }
 
     /** Someone signed in or out: the card comes or goes. Not during an update. */
-    async refresh() {
+    async refresh({ signingIn = false } = {}) {
         if (this.running) return;
-        this.readyPromise = this.load();
+        this.readyPromise = this.load({ signingIn });
         await this.readyPromise;
     }
 
@@ -94,7 +95,7 @@ customElements.define('daily-update', class extends HTMLElement {
         if (this.running) redirectProgress(null);
     }
 
-    async load() {
+    async load({ signingIn = false } = {}) {
         // On any other page than the front page the app replaces this element
         // right after creating it.
         await Promise.resolve();
@@ -111,35 +112,65 @@ customElements.define('daily-update', class extends HTMLElement {
             return;
         }
         if (this.plan.loaded.length + this.plan.confidential.length === 0) {
-            this.renderStart();
+            await this.findStart(signingIn);
             return;
         }
         this.render();
         await this.describeSignatures();
     }
 
-    /** Signed in, with nothing loaded here yet. */
-    renderStart() {
+    /**
+     * Signed in, with nothing loaded here yet: the one step that comes next.
+     * @param {boolean|null} inStore whether the account has data in the store;
+     *   null when that is not known, and then both ways are offered.
+     */
+    renderStart(inStore = null) {
         const hasAccounts = this.plan.accounts.length > 0;
+        // With accounts added here, synchronizing would save them rather than
+        // fetch anything: what is missing is their data.
+        const offerData = !hasAccounts && inStore !== false;
+        const offerAccounts = hasAccounts || inStore !== true;
         this.innerHTML = /*html*/`
         <div class="card shadow-sm mb-4"><div class="card-body">
             <h4 class="mb-1" id="updatetitle"></h4>
             <p class="text-muted" id="updatesubtitle"></p>
             <div class="d-flex flex-wrap gap-2">
                 <button class="btn btn-success" id="getdatabutton">Get my data</button>
-                <button class="btn btn-outline-secondary" id="accountsbutton"></button>
+                <button class="btn" id="accountsbutton"></button>
             </div>
             <div class="mt-3 text-break" id="startmessage"></div>
         </div></div>`;
         const getData = this.querySelector('#getdatabutton');
-        // With accounts added here, synchronizing would save them rather than
-        // fetch anything: what is missing is their data.
-        getData.hidden = hasAccounts;
-        this.querySelector('#accountsbutton').textContent = hasAccounts ? 'Go to Accounts' : 'Add accounts';
+        const accounts = this.querySelector('#accountsbutton');
+        getData.hidden = !offerData;
+        accounts.hidden = !offerAccounts;
+        accounts.classList.add(offerData ? 'btn-outline-secondary' : 'btn-success');
+        accounts.textContent = hasAccounts ? 'Go to Accounts' : 'Add accounts';
         if (hasAccounts) this.setTitle('Your accounts have no data yet', 'Load them from the server on the Accounts page.');
+        else if (inStore) this.setTitle('Get your data on this device', 'You have data saved from another device.');
+        else if (inStore === false) this.setTitle('Add your accounts to start', 'Choose which NEAR accounts to follow, then load them from the server.');
         else this.setTitle('No data on this device yet', 'Already using Ariz on another device? Get your data from there. If not, add your accounts.');
         getData.addEventListener('click', () => this.getData());
-        this.querySelector('#accountsbutton').addEventListener('click', () => window.goToPage('accounts'));
+        accounts.addEventListener('click', () => window.goToPage('accounts'));
+    }
+
+    /**
+     * Ask the gateway whether this account has data, and show what fits. That
+     * takes a token: one is signed for only when the user just signed in, never
+     * because a page was opened.
+     */
+    async findStart(signingIn) {
+        this.renderStart();
+        if (this.plan.accounts.length > 0) return;
+        try {
+            if (signingIn) await getAccessToken();
+            if (!hasFreshToken()) return;
+            const inStore = await repoExists();
+            if (this.isConnected && !this.running) this.renderStart(inStore);
+        } catch (e) {
+            // Not known, so both ways stay on offer.
+            console.error('daily update: could not ask for stored data', e);
+        }
     }
 
     /** The first synchronize of this device: downloads the encrypted store. */
