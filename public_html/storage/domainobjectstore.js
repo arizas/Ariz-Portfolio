@@ -242,6 +242,36 @@ export async function writeAccountingRecords(account, jsonData) {
     await writeFile(`${accountdatadir}/${account}/records.json`, JSON.stringify(jsonData, null, 1));
 }
 
+const updateTimesFile = 'updatetimes.json';
+
+/**
+ * When each account's data was last brought up to date, on whichever device
+ * did it: `{ [account]: { transactions, confidential } }`, ISO times. In the
+ * synced store, so what the laptop loaded counts on the phone. Two devices'
+ * versions merge to the later time (jsonmerge.js).
+ */
+export async function getUpdateTimes() {
+    if (!(await exists(updateTimesFile))) return {};
+    return JSON.parse(await readTextFile(updateTimesFile));
+}
+
+/** @param {'transactions'|'confidential'} what */
+export async function setUpdateTime(account, what, at = new Date().toISOString()) {
+    const times = await getUpdateTimes();
+    times[account] = { ...times[account], [what]: at };
+    await writeFile(updateTimesFile, JSON.stringify(times, null, 1));
+}
+
+/** Has this account's history been loaded from the gateway before? */
+export async function hasStoredRecords(account) {
+    return exists(`${accountdatadir}/${account}/records.json`);
+}
+
+/** Has this account's confidential history been fetched before? */
+export async function hasStoredConfidentialHistory(account) {
+    return exists(getConfidentialHistoryPath(account));
+}
+
 /** The records file as stored: no derived rows, no network, no writes. */
 export async function getStoredRecordsForAccount(account) {
     const path = `${accountdatadir}/${account}/records.json`;

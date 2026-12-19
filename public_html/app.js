@@ -10,6 +10,7 @@ import './portfolio/portfolio-page.component.js';
 import './yearreport/yearreport-page.component.js';
 import './arizcredits/arizcredits-page.component.js';
 import './dataagent/ai-assistant-page.component.js';
+import './dailyupdate/daily-update.component.js';
 import './yearreport/yearreport-print.component.js';
 import './yearreport/yearsummary-alltokens-print.component.js';
 

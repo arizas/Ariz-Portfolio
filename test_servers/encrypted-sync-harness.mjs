@@ -267,7 +267,7 @@ const results = [];
             const gs = await import('/storage/gitstorage.js'); // git worker starts UNCONTROLLED
             const { installRealTestWallet } = await import('/realwallet.js');
             await installRealTestWallet(window.__realWalletParams);
-            const sp = await import('/storage/storage-page.component.js');
+            const sp = await import('/storage/sync-actions.js');
             const es = await import('/arizgateway/encryptedsync.js');
             const controlledBefore = !!navigator.serviceWorker.controller;
             // The "Enable encrypted sync" button flow: registers + keys the SW
@@ -347,7 +347,7 @@ results.push({ name: 'store at rest', atRest });
             const gs = await import('/storage/gitstorage.js');
             const { installRealTestWallet } = await import('/realwallet.js');
             await installRealTestWallet(window.__realWalletParams);
-            const sp = await import('/storage/storage-page.component.js');
+            const sp = await import('/storage/sync-actions.js');
             const url = await step('prepareSyncRemote', () => sp.prepareSyncRemote());
             await step('configure_user', () => gs.configure_user({ accessToken: 'irrelevant-for-egit', username: account, useremail: account }));
             await step('git_clone', () => gs.git_clone(url));
@@ -371,8 +371,8 @@ results.push({ name: 'store at rest', atRest });
         const step = async (name, fn) => { try { const r = await fn(); log.push('ok:' + name); return r; } catch (e) { log.push('FAIL:' + name + ':' + String(e?.stack ?? e)); throw e; } };
         try {
             const gs = await import('/storage/gitstorage.js');
-            const sp = await import('/storage/storage-page.component.js');
-            // Mirror storage-page synchronize() for an existing repo:
+            const sp = await import('/storage/sync-actions.js');
+            // Mirror syncWithGateway() for an existing repo:
             const url = await step('prepareSyncRemote', () => sp.prepareSyncRemote());
             await step('configure_user', () => gs.configure_user({ accessToken: 'irrelevant-for-egit', username: account, useremail: account }));
             await step('set_remote', () => gs.set_remote(url));
@@ -414,7 +414,7 @@ const cloneStore = async (d, account) => d.run(async ({ account }) => {
     const gs = await import('/storage/gitstorage.js');
     const { installRealTestWallet } = await import('/realwallet.js');
     await installRealTestWallet(window.__realWalletParams);
-    const sp = await import('/storage/storage-page.component.js');
+    const sp = await import('/storage/sync-actions.js');
     const url = await sp.prepareSyncRemote();
     await gs.configure_user({ accessToken: 'irrelevant-for-egit', username: account, useremail: account });
     await gs.git_clone(url);
@@ -499,7 +499,7 @@ const cloneStore = async (d, account) => d.run(async ({ account }) => {
                 const gs = await import('/storage/gitstorage.js');
                 const { installRealTestWallet } = await import('/realwallet.js');
                 await installRealTestWallet(window.__realWalletParams);
-                const sp = await import('/storage/storage-page.component.js');
+                const sp = await import('/storage/sync-actions.js');
                 const describe = (e) => (typeof e === 'string' ? e : e?.message ?? JSON.stringify(e)).slice(0, 400);
                 try {
                     const url = await sp.prepareSyncRemote();

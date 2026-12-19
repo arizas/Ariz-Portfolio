@@ -108,7 +108,23 @@ customElements.define('progress-bar', class ProgressBar extends HTMLElement {
     }
 });
 
+let progressListener = null;
+
+/**
+ * Progress goes to `listener(value, text)` instead of the bar over the page,
+ * for a view that shows it itself. Pass null to give it back to the bar.
+ */
+export function redirectProgress(listener) {
+    progressListener = null;
+    setProgressbarValue(null);
+    progressListener = listener;
+}
+
 export function setProgressbarValue(val, extratext, allowStop) {
+    if (progressListener) {
+        progressListener(val, extratext);
+        return { stopButtonClicked: undefined };
+    }
     if (val !== null) {
         if (!progressbar) {
             progressbar = document.createElement('progress-bar');
