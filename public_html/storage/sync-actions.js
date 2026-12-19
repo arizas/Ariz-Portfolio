@@ -82,11 +82,15 @@ export async function isSyncedDevice() {
  * One synchronize: sign in, unlock the key, then commit, fetch, merge and
  * push - or clone, on a device with nothing in it.
  *
+ * @param {object} [options]
+ * @param {(text: string) => void} [options.onProgress] what it is doing. git
+ *   says nothing until the gateway has answered, so the wait is named here.
  * @returns {Promise<{cancelled: boolean, autoResolved: string[]}>} `cancelled`
  *   when the user declined to unlock the key: nothing was sent or fetched.
  *   `autoResolved` are the paths changed on two devices, and merged.
  */
-export async function syncWithGateway() {
+export async function syncWithGateway({ onProgress = () => { } } = {}) {
+    onProgress('Signing in to the gateway…');
     const accessToken = await ensureSignedIn();
     const accountId = await getAccountId();
     // First unlock of a session: explain the double signature before the
@@ -98,6 +102,7 @@ export async function syncWithGateway() {
     // Resolve the remote (and prepare the service worker for encrypted sync)
     // before configuring the worker: a first-time registration restarts the
     // git worker.
+    onProgress('Preparing encrypted sync…');
     const url = await prepareSyncRemote();
     if (unlock.remember && accountId) {
         // The unlock succeeded (prepareSyncRemote obtained the DEK) - store it
@@ -114,10 +119,13 @@ export async function syncWithGateway() {
     if (!(await exists('.git'))) {
         if ((await readdir('.')).length === 2) {
             // empty local store -> clone the existing repo from the gateway
+            onProgress('Waiting for the gateway to send your data. The first answer can take a while…');
             await git_clone(url);
+            onProgress('Your data has arrived. Finishing…');
             await setUser();
         } else {
             // existing data, never a repo -> init, commit and first push
+            onProgress('Saving your data for the first time…');
             await git_init();
             await setUser();
             await set_remote(url);
@@ -127,6 +135,7 @@ export async function syncWithGateway() {
     } else {
         await set_remote(url);
         await commit_all();
+        onProgress('Exchanging changes with the gateway. The first answer can take a while…');
         autoResolved = (await sync()).autoResolved;
     }
     return { cancelled: false, autoResolved };

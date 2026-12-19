@@ -138,7 +138,10 @@ customElements.define('daily-update', class extends HTMLElement {
                 <button class="btn btn-success" id="getdatabutton">Get my data</button>
                 <button class="btn" id="accountsbutton"></button>
             </div>
-            <div class="mt-3 text-break" id="startmessage"></div>
+            <div class="mt-3 d-flex align-items-center gap-2" role="status">
+                <span class="spinner-border spinner-border-sm text-primary flex-shrink-0" id="startspinner" hidden></span>
+                <span class="text-break" id="startmessage"></span>
+            </div>
         </div></div>`;
         const getData = this.querySelector('#getdatabutton');
         const accounts = this.querySelector('#accountsbutton');
@@ -180,13 +183,17 @@ customElements.define('daily-update', class extends HTMLElement {
         const button = this.querySelector('#getdatabutton');
         const message = this.querySelector('#startmessage');
         button.disabled = true;
-        message.textContent = 'Getting your data. Keep this tab open…';
+        button.textContent = 'Getting your data…';
+        this.querySelector('#startspinner').hidden = false;
+        this.setTitle('Getting your data', 'Keep this tab open');
+        const onProgress = (text) => { message.textContent = text; };
+        onProgress('Starting…');
         redirectProgress((value, text) => {
-            if (value !== null && text) message.textContent = text;
+            if (value !== null && text) onProgress(text);
         });
         let outcome;
         try {
-            outcome = (await sync()).cancelled ? '' : 'There was no data to get for this account. Add your accounts to start.';
+            outcome = (await sync({ onProgress })).cancelled ? '' : 'There was no data to get for this account. Add your accounts to start.';
         } catch (e) {
             console.error(e);
             outcome = `Could not get your data: ${e?.message ?? e}`;

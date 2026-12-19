@@ -245,6 +245,25 @@ describe('daily update', () => {
             expect(isProgressBarVisible()).to.equal(false);
         });
 
+        it('shows a spinner and what it is waiting for while getting the data', async () => {
+            store.refsExists = true;
+            card = await mount();
+            const spinner = () => card.querySelector('#startspinner');
+            expect(spinner().hidden).to.equal(true);
+            let finish;
+            const getting = card.getData(({ onProgress }) => {
+                onProgress('Waiting for the gateway');
+                return new Promise((resolve) => { finish = () => resolve({ cancelled: true }); });
+            });
+            expect(spinner().hidden).to.equal(false);
+            expect(card.querySelector('#startmessage').textContent).to.equal('Waiting for the gateway');
+            setProgressbarValue('indeterminate', 'Receiving objects: 50%');
+            expect(card.querySelector('#startmessage').textContent).to.equal('Receiving objects: 50%');
+            finish();
+            await getting;
+            expect(spinner().hidden).to.equal(true);
+        });
+
         it('points to the Accounts page when accounts are added but never loaded', async () => {
             await setAccounts(['new.near', '']);
             card = await mount();

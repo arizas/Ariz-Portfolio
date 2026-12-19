@@ -183,7 +183,9 @@ customElements.define('storage-page',
             setProgressbarValue('indeterminate', 'syncing with the Ariz gateway');
             this.syncbutton.disabled = true;
             try {
-                const result = await syncWithGateway();
+                const result = await syncWithGateway({
+                    onProgress: (text) => setProgressbarValue('indeterminate', text),
+                });
                 if (result.cancelled) return;
                 this.reportAutoResolved(result.autoResolved);
                 this.dispatchSyncEvent();

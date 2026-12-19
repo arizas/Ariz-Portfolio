@@ -89,14 +89,16 @@ export async function runDailyUpdate(plan, { onStep = () => { }, askToSign = asy
             return 'failed';
         }
     };
-    const sync = async () => {
-        const { cancelled, autoResolved } = await actions.syncWithGateway();
+    const sync = (name) => async () => {
+        const { cancelled, autoResolved } = await actions.syncWithGateway({
+            onProgress: (text) => onStep(name, 'running', { text }),
+        });
         return cancelled ? { state: 'skipped' } : { merged: autoResolved.length };
     };
 
     await actions.ensureSignedIn();
 
-    const received = plan.synced ? await step('get', sync) : null;
+    const received = plan.synced ? await step('get', sync('get')) : null;
 
     if (plan.loaded.length > 0) {
         await step('transactions', async () => {
@@ -131,7 +133,7 @@ export async function runDailyUpdate(plan, { onStep = () => { }, askToSign = asy
     }
 
     if (received === 'done') {
-        await step('save', sync);
+        await step('save', sync('save'));
     } else if (received) {
         onStep('save', 'skipped', { because: 'get' });
     }
