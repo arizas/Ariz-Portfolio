@@ -36,7 +36,12 @@ export function describeResult(step, state, detail = {}) {
         if (detail.newRecords) parts.push(plural(detail.newRecords, 'new balance change'));
         // "Nothing new" is only known when every account answered.
         else if (!detail.failed?.length) parts.push('Nothing new');
-        for (const { account, error } of detail.failed ?? []) parts.push(`${account}: ${error}`);
+        // One cause usually stops every account: say it once, with who it hit.
+        const byError = new Map();
+        for (const { account, error } of detail.failed ?? []) byError.set(error, [...byError.get(error) ?? [], account]);
+        for (const [error, accounts] of byError) {
+            parts.push(`${accounts.length > 3 ? plural(accounts.length, 'account') : accounts.join(', ')}: ${error}`);
+        }
         if (detail.pricesError) parts.push(`Prices: ${detail.pricesError}`);
         else if (detail.pricesFailed) parts.push(`${plural(detail.pricesFailed, 'price history', 'price histories')} not updated`);
         return parts.join('. ');
@@ -146,7 +151,9 @@ customElements.define('daily-update', class extends HTMLElement {
         // Account names and errors are text, never markup.
         const label = document.createElement('div');
         label.textContent = title;
-        label.className = 'text-break';
+        // Keeps its width beside a long error, but a long account name wraps.
+        label.className = 'text-break flex-shrink-0';
+        label.style.maxWidth = 'min(100%, 30rem)';
         const state = document.createElement('div');
         state.className = 'text-muted text-md-end text-break stepstatus';
         state.textContent = status;

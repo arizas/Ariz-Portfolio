@@ -127,6 +127,8 @@ describe('daily update', () => {
     it('does not claim there is nothing new when an account did not answer', () => {
         expect(describeResult('transactions', 'failed', { newRecords: 0, failed: [{ account: 'a.near', error: 'timeout' }] }))
             .to.equal('a.near: timeout');
+        expect(describeResult('transactions', 'failed', { newRecords: 0, failed: ['a', 'b', 'c', 'd'].map((account) => ({ account, error: 'no answer' })) }))
+            .to.equal('4 accounts: no answer');
         expect(describeResult('transactions', 'done', { newRecords: 0, failed: [] })).to.equal('Nothing new');
         expect(describeResult('transactions', 'done', { newRecords: 1, failed: [] })).to.equal('1 new balance change');
     });
