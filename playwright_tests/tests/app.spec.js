@@ -130,6 +130,43 @@ test("the front page updates the loaded accounts with one button", async ({ page
   await expect(card).toBeEmpty();
 });
 
+test("a report with data from an earlier day says so, and updates in place", async ({ page }) => {
+  const errors = [];
+  page.on('pageerror', (err) => errors.push(err.message));
+  await setupApiMocks(page);
+  await page.route('https://arizgateway.fly.dev/api/prices/**/*', (route) => route.fulfill({ json: {} }));
+  await page.route('https://arizgateway.fly.dev/store/me/refs', (route) => route.fulfill({ status: 404 }));
+  await page.route(`https://arizgateway.fly.dev/api/accounting/${TEST_ACCOUNT}/status`, (route) =>
+    route.fulfill({ json: { dataRange: { updatedAt: '2099-01-01T00:00:00.000Z' } } }));
+  await page.goto("/accounts");
+  // Good for the two days this test moves the clock.
+  await page.evaluate(() => localStorage.setItem('ariz_gateway_access_token',
+    JSON.stringify({ token: 'test-token', accountId: 'tx-page-test.near', issuedAt: Date.now() + 2 * 86400000 })));
+  await page.reload();
+  await page.getByRole('button', { name: 'Add account' }).click();
+  await page.getByRole('textbox').fill(TEST_ACCOUNT);
+  await page.getByRole('button', { name: 'load from server' }).click();
+  await page.waitForTimeout(2000);
+
+  const reminder = page.locator('update-reminder');
+  await navigateTo(page, 'Transactions');
+  await page.waitForTimeout(500);
+  await expect(reminder).toBeEmpty();
+
+  await page.clock.setSystemTime(Date.now() + 2 * 86400000);
+  await page.goto("/");
+  await expect(page.locator('[data-step="transactions"]')).toContainText('Newer data for 1 account');
+
+  await navigateTo(page, 'Transactions');
+  await expect(reminder).toContainText('2 days ago');
+  await reminder.getByRole('button', { name: 'Update' }).click();
+  await reminder.getByRole('button', { name: 'Show the updated figures' }).click({ timeout: 20000 });
+  await page.waitForTimeout(500);
+  await expect(reminder).toBeEmpty();
+  await expect(page.locator('transactions-page')).toHaveCount(1);
+  expect(errors).toEqual([]);
+});
+
 test("on a device with no data, every page finishes loading without errors", async ({ page }) => {
   // A new device has no accounts.json until an account is added or the store
   // is synchronized. Reading it used to throw, which stopped each page's setup

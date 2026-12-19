@@ -11,6 +11,7 @@ import './yearreport/yearreport-page.component.js';
 import './arizcredits/arizcredits-page.component.js';
 import './dataagent/ai-assistant-page.component.js';
 import './dailyupdate/daily-update.component.js';
+import { REPORT_PAGES } from './dailyupdate/update-reminder.component.js';
 import './yearreport/yearreport-print.component.js';
 import './yearreport/yearsummary-alltokens-print.component.js';
 
@@ -42,6 +43,11 @@ class AppNearNumbersComponent extends HTMLElement {
                 this.shadowRoot.querySelector('nav').remove();
             }
             mainContainer.replaceChildren(pageElement);
+            if (REPORT_PAGES.includes(page)) {
+                const reminder = document.createElement('update-reminder');
+                reminder.dataset.page = page;
+                mainContainer.prepend(reminder);
+            }
             markCurrentPage(page);
         }
 
@@ -128,7 +134,7 @@ class AppNearNumbersComponent extends HTMLElement {
                 await loginToArizGateway();
             }
             await refreshLoginButton();
-            await this.shadowRoot.querySelector('daily-update')?.refresh({ signingIn });
+            await this.shadowRoot.querySelector('update-reminder, daily-update')?.refresh({ signingIn });
         });
         refreshLoginButton();
 
