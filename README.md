@@ -69,7 +69,7 @@ The model matters: of the models that verify, Qwen 3.6 35B A3B, the default, ans
 # How to use
 
 1. Open the **Accounts** page and add your accounts.
-2. Click **load from server** to download each account's transaction and balance history.
+2. Click **load from server** to download each account's transaction and balance history. After that, the **Update** button on the front page does the daily routine: changes from your other devices, new transactions and prices, confidential histories, and saving.
 3. To include confidential NEAR Intents history, click the shield-lock button next to an account and sign with that account's wallet.
 4. Open **Portfolio** or **Year report**. Choose the target currency in the view settings. Tokens without a price can be put on an editable exclude list.
 5. Optionally, on the **Storage** page, sign in with your NEAR account and enable sync, so your data is backed up and available on other devices (see below).

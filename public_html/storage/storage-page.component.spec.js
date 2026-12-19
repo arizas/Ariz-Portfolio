@@ -1,4 +1,5 @@
-import { egitCloneCommand, egitRemoteCommand, prepareSyncRemote, ensureDekUnlockDecision, syncUnlockPrompt } from './storage-page.component.js';
+import { egitCloneCommand, egitRemoteCommand } from './storage-page.component.js';
+import { prepareSyncRemote, ensureDekUnlockDecision } from './sync-actions.js';
 import { arizgatewayhost, __setTestWallet } from '../arizgateway/arizgatewayaccess.js';
 import { __setTestServiceWorkerContainer } from '../arizgateway/encryptedsync.js';
 import { __clearDekForTests, obtainDek, currentDekHex, persistCurrentDek, hasPersistedDek, forgetPersistedDek } from '../arizgateway/encryptionkey.js';

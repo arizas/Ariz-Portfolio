@@ -51,6 +51,7 @@ export default /*html*/ `
 </nav>
 <br />
 <div class="container" id="mainContainer">
+    <daily-update></daily-update>
     <div class="px-3 py-4 py-md-5 text-center">
         <h1 class="display-5 fw-bold">Ariz Portfolio</h1>
         <p class="lead text-muted mx-auto" style="max-width: 640px;">

@@ -1,7 +1,8 @@
 import { test, expect } from "@playwright/test";
 import { pause500ifRecordingVideo } from "../util/videorecording.js";
 import { createIndexedDBSnapshot, restoreIndexedDBSnapshot } from "../util/indexeddb.js";
-import { navigateTo } from '../util/transactions-testflow.js';
+import { navigateTo, TEST_ACCOUNT } from '../util/transactions-testflow.js';
+import { setupApiMocks } from '../util/api-mocks.js';
 
 test("should open app", async ({ page }) => {
   await page.goto(
@@ -96,6 +97,37 @@ test("on a phone, a dropdown opens inside the hamburger menu", async ({ page }) 
   await navigateTo(page, "Storage");
   await expect(page.locator("storage-page")).toBeAttached();
   await expect(page.locator("#navbarNavAltMarkup")).toBeHidden();
+});
+
+test("the front page updates the loaded accounts with one button", async ({ page }) => {
+  await setupApiMocks(page);
+  // The live gateway would answer 401 to the token below, which signs out.
+  await page.route('https://arizgateway.fly.dev/api/prices/**/*', (route) => route.fulfill({ json: {} }));
+  // Nothing stored for this account: a new user.
+  await page.route('https://arizgateway.fly.dev/store/me/refs', (route) => route.fulfill({ status: 404 }));
+  // A signed-in browser: the token is all the gateway calls need.
+  await page.addInitScript(() => localStorage.setItem('ariz_gateway_access_token',
+    JSON.stringify({ token: 'test-token', accountId: 'tx-page-test.near', issuedAt: Date.now() })));
+  await page.goto("/");
+  await expect(page.locator("daily-update")).toContainText('Add your accounts to start');
+  await page.locator("daily-update").getByRole('button', { name: 'Add accounts' }).click();
+  await page.getByRole('button', { name: 'Add account' }).click();
+  await page.getByRole('textbox').fill(TEST_ACCOUNT);
+  await page.getByRole('button', { name: 'load from server' }).click();
+  await page.waitForTimeout(2000);
+
+  await page.goto("/");
+  const card = page.locator("daily-update");
+  await expect(card).toContainText("Last updated: today");
+  await expect(card).toContainText("An update needs no signature");
+  await card.getByRole('button', { name: 'Update' }).click();
+  await expect(card.locator('[data-step="transactions"]')).toContainText("Nothing new", { timeout: 20000 });
+  await expect(card.getByRole('button', { name: 'Update again' })).toBeEnabled();
+  await expect(page.locator('progress-bar')).toHaveCount(0);
+
+  // Signed out, the front page is the one every visitor sees.
+  await page.getByRole('button', { name: 'Logout' }).click();
+  await expect(card).toBeEmpty();
 });
 
 test("on a device with no data, every page finishes loading without errors", async ({ page }) => {
