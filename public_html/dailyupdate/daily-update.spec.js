@@ -185,7 +185,18 @@ describe('daily update', () => {
             return card;
         };
         let card;
-        afterEach(() => card?.remove());
+        const signIn = () => localStorage.setItem(ACCESS_TOKEN_SESSION_STORAGE_KEY, JSON.stringify({ token: 't', issuedAt: Date.now() }));
+        const signOut = () => localStorage.removeItem(ACCESS_TOKEN_SESSION_STORAGE_KEY);
+        beforeEach(() => {
+            // A wallet with no account: signed in or not is up to the token.
+            __setTestWallet({ getAccounts: async () => [] });
+            signIn();
+        });
+        afterEach(() => {
+            card?.remove();
+            signOut();
+            __setTestWallet(null);
+        });
 
         it('shows nothing on a device with no data, or with accounts never loaded', async () => {
             card = await mount();
@@ -211,6 +222,18 @@ describe('daily update', () => {
             const rows = [...card.querySelectorAll('[data-step]')].map((row) => row.dataset.step);
             expect(card.querySelector('#updatenotes').textContent).to.contain('Not included: new.near');
             expect(rows).to.include('transactions').and.include('confidential:a.near');
+        });
+
+        it('shows only while signed in', async () => {
+            signOut();
+            card = await mount();
+            expect(card.innerHTML).to.equal('');
+            signIn();
+            await card.refresh();
+            expect(card.querySelector('#updatebutton')).to.not.equal(null);
+            signOut();
+            await card.refresh();
+            expect(card.innerHTML).to.equal('');
         });
 
         it('the app asks before the wallet opens, and Skip leaves the wallet closed', async () => {

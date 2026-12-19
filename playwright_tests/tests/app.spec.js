@@ -101,6 +101,8 @@ test("on a phone, a dropdown opens inside the hamburger menu", async ({ page }) 
 
 test("the front page updates the loaded accounts with one button", async ({ page }) => {
   await setupApiMocks(page);
+  // The live gateway would answer 401 to the token below, which signs out.
+  await page.route('https://arizgateway.fly.dev/api/prices/**/*', (route) => route.fulfill({ json: {} }));
   // A signed-in browser: the token is all the gateway calls need.
   await page.addInitScript(() => localStorage.setItem('ariz_gateway_access_token',
     JSON.stringify({ token: 'test-token', accountId: 'tx-page-test.near', issuedAt: Date.now() })));
@@ -111,7 +113,6 @@ test("the front page updates the loaded accounts with one button", async ({ page
   await page.getByRole('button', { name: 'Add account' }).click();
   await page.getByRole('textbox').fill(TEST_ACCOUNT);
   await page.getByRole('button', { name: 'load from server' }).click();
-  // Prices are not mocked here; the account itself is what the card needs.
   await page.waitForTimeout(2000);
 
   await page.goto("/");
@@ -123,9 +124,9 @@ test("the front page updates the loaded accounts with one button", async ({ page
   await expect(card.getByRole('button', { name: 'Update again' })).toBeEnabled();
   await expect(page.locator('progress-bar')).toHaveCount(0);
 
-  // Other pages do not carry the card.
-  await navigateTo(page, 'Accounts');
-  await expect(card).toHaveCount(0);
+  // Signed out, the front page is the one every visitor sees.
+  await page.getByRole('button', { name: 'Logout' }).click();
+  await expect(card).toBeEmpty();
 });
 
 test("on a device with no data, every page finishes loading without errors", async ({ page }) => {

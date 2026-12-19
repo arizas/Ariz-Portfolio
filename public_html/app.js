@@ -127,6 +127,7 @@ class AppNearNumbersComponent extends HTMLElement {
                 await loginToArizGateway();
             }
             await refreshLoginButton();
+            await this.shadowRoot.querySelector('daily-update')?.refresh();
         });
         refreshLoginButton();
 

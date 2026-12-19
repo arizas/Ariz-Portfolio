@@ -1,3 +1,4 @@
+import { isSignedIn } from '../arizgateway/arizgatewayaccess.js';
 import { getUpdateTimes } from '../storage/domainobjectstore.js';
 import { countSignatures, oldestUpdate, planDailyUpdate, runDailyUpdate } from './daily-update.js';
 import { modal, modalAlert } from '../ui/modal.js';
@@ -69,12 +70,20 @@ export function askToSign(account, number, total) {
 
 /**
  * The card on the front page that does the daily routine with one button.
- * Shows nothing until there is an account whose data has been loaded before.
+ * Shows nothing until someone is signed in and there is an account whose data
+ * has been loaded before.
  * Light DOM: it lives in the app's shadow root, whose styles it uses.
  */
 customElements.define('daily-update', class extends HTMLElement {
     connectedCallback() {
         this.readyPromise = this.load();
+    }
+
+    /** Someone signed in or out: the card comes or goes. Not during an update. */
+    async refresh() {
+        if (this.running) return;
+        this.readyPromise = this.load();
+        await this.readyPromise;
     }
 
     disconnectedCallback() {
@@ -88,6 +97,10 @@ customElements.define('daily-update', class extends HTMLElement {
         // right after creating it.
         await Promise.resolve();
         if (!this.isConnected) return;
+        if (!(await isSignedIn())) {
+            this.replaceChildren();
+            return;
+        }
         try {
             this.plan = await planDailyUpdate();
         } catch (e) {
