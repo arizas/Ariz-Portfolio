@@ -89,6 +89,13 @@ export async function setupApiMocks(page) {
         }
     });
 
+    // Asked in the background by the front page's card. Let through, the live
+    // gateway answers 401 to a test's token, and that signs the browser out
+    // whenever the answer happens to arrive. After the route above: the last
+    // one registered is asked first.
+    await page.route('https://arizgateway.fly.dev/api/accounting/*/status', (route) =>
+        route.fulfill({ status: 404, json: { error: 'no live status in tests' } }));
+
     // Mock intents token metadata API
     await page.route('https://1click.chaindefuser.com/v0/tokens', async (route) => {
         const cache = await loadIntentsTokensCache();

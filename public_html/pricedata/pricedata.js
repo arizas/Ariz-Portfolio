@@ -1,6 +1,6 @@
 import { fetchFromArizGateway, SignatureRequiredError, hasFreshToken } from "../arizgateway/arizgatewayaccess.js";
 import { getCustomExchangeRates, setCustomExchangeRates, getHistoricalPriceData as readHistoricalPriceData, setHistoricalPriceData, getCurrencyList as getStoredCurrencyList, setCurrencyList, listStoredPriceHistories } from "../storage/domainobjectstore.js";
-import { resolveSymbol } from "../near/intents-tokens.js";
+import { resolveSymbol, stripConfidentialPrefix } from "../near/intents-tokens.js";
 import { retry } from "../near/retry.js";
 
 const defaultToken = 'NEAR';
@@ -158,6 +158,28 @@ export async function priceKeyFor(token) {
     if (!token) return null;
     const bare = bareContract(token);
     return (await getRateTokens()).has(bare) ? bare : null;
+}
+
+/**
+ * Whether a token is named by its contract rather than by its symbol:
+ * - a nep141:/nep245: prefix (intents asset ids)
+ * - a .near/.testnet suffix (named accounts)
+ * - 64 hex characters (implicit accounts, like native USDC)
+ * in the confidential ledger or outside it. The confidential: prefix comes off
+ * first: native USDC has no .near suffix to be recognised by, so with the
+ * prefix on it was looked up under its raw id and valued at 0.
+ */
+function isContractId(token) {
+    const id = stripConfidentialPrefix(token);
+    return /^nep(141|245):/.test(id) || /\.(near|testnet)$/.test(id) || /^[a-f0-9]{64}$/.test(id);
+}
+
+/**
+ * What a token's price history is stored and fetched under: its contract when
+ * the gateway prices it by that, otherwise its symbol.
+ */
+async function priceTokenFor(token) {
+    return await priceKeyFor(token) ?? (isContractId(token) ? await resolveSymbol(token) : token);
 }
 
 // Map token symbols to CoinGecko IDs (Ariz Gateway uses CoinGecko API)
@@ -404,23 +426,7 @@ export async function getEODPrice(currency, datestring, token = defaultToken) {
         token = defaultToken;
     }
 
-    // Resolve symbol from contract ID (e.g., "nep141:eth-0xa0b86991...omft.near" -> "USDC")
-    // This is needed because prices are stored by symbol, not contract ID
-    // Only resolve if it looks like a contract ID:
-    // - Has nep141:/nep245: prefix (intents asset IDs)
-    // - Has .near/.testnet suffix (NEAR named accounts)
-    // - Is a 64-char hex string (implicit accounts like USDC native)
-    // Skip short symbols like "NEAR", "USD", "ETH", "USDC.e" (under 15 chars without NEAR suffixes)
-    const hasIntentsPrefix = /^nep(141|245):/.test(token);
-    const hasNearSuffix = /\.(near|testnet)$/.test(token);
-    const isImplicitAccount = token.length === 64 && /^[a-f0-9]+$/.test(token);
-    const isLikelyContractId = hasIntentsPrefix || hasNearSuffix || isImplicitAccount;
-    const rateKey = await priceKeyFor(token);
-    if (rateKey) {
-        token = rateKey;
-    } else if (isLikelyContractId) {
-        token = await resolveSymbol(token);
-    }
+    token = await priceTokenFor(token);
 
     // USD-pegged stablecoins are ~1 USD. When the target currency is USD we can
     // short-circuit to 1. For other currencies, do NOT collapse to "USD": keep the
@@ -476,9 +482,7 @@ export async function getEODPrice(currency, datestring, token = defaultToken) {
 export async function isKnownNoPriceToken(token) {
     if (!token) return false;
     if (await priceKeyFor(token)) return false;
-    const isContract = /^nep(141|245):/.test(token) || /\.(near|testnet)$/.test(token)
-        || (token.length === 64 && /^[a-f0-9]+$/.test(token));
-    const symbol = isContract ? await resolveSymbol(token) : token;
+    const symbol = isContractId(token) ? await resolveSymbol(token) : token;
     if (!symbol) return false;
     const coinGeckoId = symbolToCoinGeckoId[symbol.toUpperCase()] || symbol.toLowerCase();
     return (await getNoPriceTokens()).has(coinGeckoId);
@@ -504,15 +508,7 @@ export async function getEODPriceMap(currency, token = defaultToken) {
         token = defaultToken;
     }
 
-    const hasIntentsPrefix = /^nep(141|245):/.test(token);
-    const hasNearSuffix = /\.(near|testnet)$/.test(token);
-    const isImplicitAccount = token.length === 64 && /^[a-f0-9]+$/.test(token);
-    const rateKey = await priceKeyFor(token);
-    if (rateKey) {
-        token = rateKey;
-    } else if (hasIntentsPrefix || hasNearSuffix || isImplicitAccount) {
-        token = await resolveSymbol(token);
-    }
+    token = await priceTokenFor(token);
 
     // USD-pegged stablecoins are ~1 USD - match getEODPrice's USD short-circuit.
     if ((token.indexOf('USD') === 0 || token === 'USN') && currency.toUpperCase() === 'USD') {

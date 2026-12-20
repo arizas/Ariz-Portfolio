@@ -1,5 +1,6 @@
 import { setHistoricalPriceData } from "../storage/domainobjectstore.js";
-import { getEODPrice, getEODPriceMap, fetchHistoricalPricesFromArizGateway, clearPriceHistoryCache, __resetNoPriceTokens, __setRateTokensForTests, priceKeyFor, setSkipFetchingPrices, refreshStoredPriceHistories } from "./pricedata.js";
+import { getEODPrice, getEODPriceMap, fetchHistoricalPricesFromArizGateway, clearPriceHistoryCache, __resetNoPriceTokens, __setRateTokensForTests, priceKeyFor, setSkipFetchingPrices, refreshStoredPriceHistories, isKnownNoPriceToken } from "./pricedata.js";
+import { cacheTokenMetadata } from "../storage/token-metadata-cache.js";
 import { mockWalletAuthenticationData, mockArizGatewayAccess } from "../arizgateway/arizgatewayaccess.spec.js";
 
 describe('pricedata from Ariz gateway', () => {
@@ -150,6 +151,44 @@ describe('a token priced by its contract, not its ticker', () => {
         const map = await getEODPriceMap('NOK', 'nep141:lst-pool.near');
         expect(map[DATE]).to.equal(51.67);
     });
+});
+
+// Native USDC's contract is an implicit account, with no .near suffix. Behind the
+// confidential: prefix it was not recognised as a contract, so its price was
+// looked up under the raw id and the whole position was valued at 0.
+describe('a confidential token is priced like the same asset outside the ledger', () => {
+    const DATE = '2026-10-12';
+    const USDC = '17208628f84f5d6ad33f0da3bbbeb27ffcb398eac501a31bd6ad2011e36133a1';
+    const ids = [USDC, `nep141:${USDC}`, `confidential:nep141:${USDC}`];
+    let realFetch;
+    before(async () => {
+        realFetch = window.fetch;
+        // The gateway's no-price set, holding the raw id an earlier failed
+        // lookup left there.
+        window.fetch = (url, ...rest) => String(url).includes('/api/prices/nopricetokens')
+            ? Promise.resolve(new Response(JSON.stringify([`confidential:nep141:${USDC}`])))
+            : realFetch(url, ...rest);
+        mockWalletAuthenticationData();
+        __resetNoPriceTokens();
+        __setRateTokensForTests([]);
+        await cacheTokenMetadata(USDC, { symbol: 'USDC', decimals: 6, name: 'USDC' });
+        await setHistoricalPriceData('USDC', 'NOK', { [DATE]: 9.56 });
+        clearPriceHistoryCache();
+    });
+    after(() => {
+        window.fetch = realFetch;
+        __resetNoPriceTokens();
+        __setRateTokensForTests(null);
+    });
+
+    for (const id of ids) {
+        it(`${id.replace(USDC, '<native USDC>')} has the price of USDC`, async () => {
+            expect(await getEODPrice('NOK', DATE, id)).to.equal(9.56);
+            expect((await getEODPriceMap('NOK', id))[DATE]).to.equal(9.56);
+            expect(await getEODPrice('USD', DATE, id)).to.equal(1);
+            expect(await isKnownNoPriceToken(id)).to.equal(false);
+        });
+    }
 });
 
 describe('the rate-token listing when the gateway cannot be asked', () => {
