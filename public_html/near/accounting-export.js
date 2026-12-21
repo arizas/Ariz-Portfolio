@@ -704,10 +704,28 @@ export async function fetchAndConvertAccountingExport(accountId) {
  * @param {Array<Object>} newTransactions - Transactions from accounting export
  * @returns {Array<Object>} Merged and sorted transactions
  */
+/**
+ * The server is the authority for the rows it sent: a row it served before and
+ * no longer serves, inside the blocks it covers, was removed there — a NEAR
+ * balance sample at the wrong block, or a row naming the wrong counterparty,
+ * dropped by a server-side check against the chain. Keeping it here would keep
+ * booking a movement that never happened. Only rows that came from the server
+ * are dropped; rows from any other source, and rows outside the covered blocks
+ * (the server may not have reached them), stay. Same rule as mergeStakingEntries.
+ */
+function removedByServer(newRows) {
+    if (newRows.length === 0) return () => false;
+    const heights = newRows.map(r => r.block_height);
+    const [from, to] = [Math.min(...heights), Math.max(...heights)];
+    return (row) => row._source === 'accounting-export' && row.block_height >= from && row.block_height <= to;
+}
+
 export function mergeTransactions(existingTransactions, newTransactions) {
     // Create map of existing transactions by hash
     const existingByHash = new Map();
+    const removed = removedByServer(newTransactions);
     for (const tx of existingTransactions) {
+        if (removed(tx)) continue;
         existingByHash.set(tx.hash, tx);
     }
 
@@ -732,7 +750,9 @@ export function mergeTransactions(existingTransactions, newTransactions) {
 export function mergeFungibleTokenTransactions(existingFtTx, newFtTx) {
     // Create map using transaction_hash + contract_id as key
     const existingByKey = new Map();
+    const removed = removedByServer(newFtTx);
     for (const tx of existingFtTx) {
+        if (removed(tx)) continue;
         const key = `${tx.transaction_hash}-${tx.ft.contract_id}`;
         existingByKey.set(key, tx);
     }

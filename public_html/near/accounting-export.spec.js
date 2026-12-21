@@ -242,6 +242,34 @@ describe('accounting-export (JSON)', () => {
         });
     });
 
+    describe('rows the server no longer serves', () => {
+        const fromServer = (hash, block, extra = {}) => ({ hash, block_height: block, balance: '1', _source: 'accounting-export', ...extra });
+
+        it('drops a server row the server removed, inside the blocks it covers', () => {
+            // A balance sample at the wrong block, dropped by the server after a chain check.
+            const existing = [fromServer('block-150', 150), fromServer('tx-a', 100), fromServer('tx-b', 200)];
+            const merged = mergeTransactions(existing, [fromServer('tx-a', 100), fromServer('tx-b', 200)]);
+            expect(merged.map(t => t.hash)).to.deep.equal(['tx-b', 'tx-a']);
+        });
+
+        it('keeps rows outside the covered blocks, and rows from other sources', () => {
+            const existing = [fromServer('old', 50), { hash: 'manual', block_height: 150, balance: '1' }, fromServer('tx-a', 100)];
+            const merged = mergeTransactions(existing, [fromServer('tx-a', 100), fromServer('tx-b', 200)]);
+            expect(merged.map(t => t.hash)).to.deep.equal(['tx-b', 'manual', 'tx-a', 'old']);
+        });
+
+        it('keeps everything when the server sent nothing', () => {
+            const existing = [fromServer('tx-a', 100)];
+            expect(mergeTransactions(existing, []).length).to.equal(1);
+        });
+
+        it('applies the same to token rows', () => {
+            const ft = (hash, block) => ({ transaction_hash: hash, block_height: block, ft: { contract_id: 'token.example.near' }, _source: 'accounting-export' });
+            const merged = mergeFungibleTokenTransactions([ft('gone', 150), ft('tx-a', 100)], [ft('tx-a', 100), ft('tx-b', 200)]);
+            expect(merged.map(t => t.transaction_hash).sort()).to.deep.equal(['tx-a', 'tx-b']);
+        });
+    });
+
     describe('mergeFungibleTokenTransactions', () => {
         it('should merge FT transactions using hash+contract as key', () => {
             const existing = [
