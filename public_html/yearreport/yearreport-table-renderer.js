@@ -410,7 +410,7 @@ function nameList(symbols, limit = 6) {
 }
 
 const EMPTY_FLOWS = Object.freeze({
-    deposit: 0, withdrawal: 0, internalCount: 0, internalValue: 0, ambiguous: [], unpriced: [],
+    deposit: 0, withdrawal: 0, internalCount: 0, internalValue: 0, swapNet: 0, ambiguous: [], unpriced: [],
 });
 
 /**

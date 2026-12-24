@@ -1,4 +1,4 @@
-import { collectAllTokenDays, datesInPeriod, portfolioFlows } from './all-tokens-collect.js';
+import { allTokensReport, collectAllTokenDays, datesInPeriod, portfolioFlows } from './all-tokens-collect.js';
 
 // Every dependency is injected, so these exercise the gathering itself: which
 // tokens are asked for, what a day contributes, and what happens when a token
@@ -224,6 +224,21 @@ describe('what crossed the portfolio edge', () => {
         expect(byDate['2026-03-01'].internalValue).to.equal(1000);
     });
 
+    // What the change column takes back out: the swap's legs at end-of-day
+    // prices, which is only the price moving between the trade and the close.
+    it('records what a swap adds up to at end-of-day prices', () => {
+        const byDate = portfolioFlows({
+            movements: [
+                move({ token: 'usdc', symbol: 'USDC', units: 1000, kind: 'withdrawal', swapKey: 'tx1' }),
+                move({ token: 'wnear', symbol: 'wNEAR', units: 90, kind: 'deposit', swapKey: 'tx1' }),
+                move({ token: 'near', symbol: 'NEAR', units: 50, kind: 'deposit', swapKey: 'tx2' }),
+            ],
+            priceByToken: prices({ wnear: { '2026-03-01': 10 }, usdc: { '2026-03-01': 1 }, near: { '2026-03-01': 10 } }),
+        });
+        expect(byDate['2026-03-01'].swapNet).to.equal(-100);
+        expect(byDate['2026-03-01'].deposit).to.equal(500);
+    });
+
     it('still counts money that genuinely came in or went out', () => {
         const byDate = portfolioFlows({
             movements: [
@@ -297,5 +312,40 @@ describe('what crossed the portfolio edge', () => {
         expect(byDate['2026-03-01'].deposit).to.equal(30);
         expect(byDate['2026-03-02'].withdrawal).to.equal(60);
         expect(byDate['2026-03-01'].withdrawal).to.equal(0);
+    });
+});
+
+// The change column is each token's balance change at its own end-of-day price.
+// A swap is one value on both sides, so it must not show up there as a change
+// just because one token's price moved after the trade.
+describe('the change column on a day with a swap', () => {
+    const contribution = (over) => ({
+        token: 't', symbol: 'T', date: '2026-03-01', priced: true, movedUnits: true,
+        stakingReward: 0, received: 0, deposit: 0, withdrawal: 0, expense: 0,
+        profit: 0, loss: 0, totalBalance: 0, totalChange: 0, ...over,
+    });
+    const report = (flowsByDate) => allTokensReport({
+        tokens: [], convertToCurrency: 'nok', ...period,
+        collect: async () => ({
+            contributions: [
+                contribution({ token: 'usdc', totalChange: -1000 }),
+                contribution({ token: 'wnear', totalChange: 900 }),
+                contribution({ token: 'near', totalChange: 50, date: '2026-03-02' }),
+            ],
+            transactionsByDate: {}, failed: [], neverPriced: [], flowsByDate, pricesUnavailable: {},
+        }),
+    });
+
+    it('leaves out what a swap adds up to at end-of-day prices', async () => {
+        const { rows, totals } = await report({ '2026-03-01': { swapNet: -100 } });
+        expect(rows.find(r => r.date === '2026-03-01').totalChange).to.equal(0);
+        expect(rows.find(r => r.date === '2026-03-02').totalChange).to.equal(50);
+        expect(totals.totalChange).to.equal(50);
+    });
+
+    it('is the plain sum on a day without one', async () => {
+        const { rows, totals } = await report({});
+        expect(rows.find(r => r.date === '2026-03-01').totalChange).to.equal(-100);
+        expect(totals.totalChange).to.equal(-50);
     });
 });

@@ -207,6 +207,18 @@ export async function allTokensReport({
     const { contributions, transactionsByDate, failed, neverPriced = [], flowsByDate = {}, pricesUnavailable = {} } =
         await collect({ tokens, periodStartDate, periodEndDate, convertToCurrency, onProgress });
     const { rows, totals } = combineDailyRows(contributions);
+    // A swap is valued once, at the one figure both its legs share (that is
+    // what profit and loss realize on). Summed at each token's end-of-day
+    // price, its legs instead leave the intraday move behind: 1000 USDC into
+    // NEAR on a day NEAR rose 9 % read as a 9 % change nobody made. Each swap's
+    // end-of-day imbalance is taken back out, so the change column shows what
+    // came and went, not when in the day a trade happened. The trade's real
+    // cost is in the loss column.
+    for (const row of rows) {
+        const swapNet = flowsByDate[row.date]?.swapNet ?? 0;
+        row.totalChange -= swapNet;
+        totals.totalChange -= swapNet;
+    }
     const flowTotals = { deposit: 0, withdrawal: 0 };
     for (const row of rows) {
         flowTotals.deposit += flowsByDate[row.date]?.deposit ?? 0;
@@ -274,7 +286,7 @@ export function portfolioFlows({ movements, priceByToken, skip = new Set(), sepa
     const pairedAway = new Set(transfers.flatMap(t => t.movements ?? []));
     const byDate = {};
     const dayOf = (date) => (byDate[date] ??= {
-        deposit: 0, withdrawal: 0, internalCount: 0, internalValue: 0,
+        deposit: 0, withdrawal: 0, internalCount: 0, internalValue: 0, swapNet: 0,
         transferCount: 0, transferValue: 0, ambiguous: [], unpriced: [],
     });
 
@@ -300,6 +312,10 @@ export function portfolioFlows({ movements, priceByToken, skip = new Set(), sepa
         const day = dayOf(detail.date);
         day.internalCount += 1;
         day.internalValue += Math.max(detail.inValue ?? 0, detail.outValue ?? 0);
+        // What the swap's legs add up to at end-of-day prices: the part of the
+        // day's change that is only the price moving between the trade and the
+        // close.
+        day.swapNet += detail.net ?? 0;
     }
     for (const detail of transfers) {
         const day = dayOf(detail.date);
