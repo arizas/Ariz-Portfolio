@@ -164,7 +164,8 @@ describe('accesskeys-page.component', () => {
             async signAndSendTransaction(params) {
                 sent.push(params);
                 // The chain applies it: the key is gone at the next check.
-                chainKeys = chainKeys.filter(k => k.public_key !== params.actions[0].params.publicKey);
+                const deleted = params.actions.map(action => action.params.publicKey);
+                chainKeys = chainKeys.filter(k => !deleted.includes(k.public_key));
                 return { status: 'ok' };
             }
         });
@@ -212,6 +213,7 @@ describe('accesskeys-page.component', () => {
             const question = await answerModal('true');
             expect(question).to.contain('This is the key the connected wallet signs with');
             expect(question).to.contain('Where: no note');
+            expect(question).to.contain('You may lose access to the account');
             await new Promise(resolve => setTimeout(resolve, 100));
             expect(sent).to.deep.equal([{ receiverId: ACCOUNT, actions: [{ type: 'DeleteKey', params: { publicKey: 'ed25519:LEDGER' } }] }]);
             expect(shadowRoot.querySelector('tr[data-publickey="ed25519:LEDGER"]').classList.contains('deleted')).to.equal(true);
@@ -232,6 +234,101 @@ describe('accesskeys-page.component', () => {
             expect(await answerModal('true')).to.contain('last full access key');
             await lastOne;
             expect(sent).to.deep.equal([]);
+        });
+
+        describe('several function call keys at once', () => {
+            const appKey = (n) => ({
+                public_key: `ed25519:APPKEY${n}`, access_key: {
+                    nonce: 168955707000000 + n,
+                    permission: { FunctionCall: { allowance: null, method_names: [], receiver_id: `app${n}.near` } }
+                }
+            });
+            const checkbox = (publicKey) => shadowRoot.querySelector(`tr[data-publickey="${publicKey}"] .keyselect`);
+            const removeSelected = () => shadowRoot.querySelector('#deleteselectedbutton');
+            const addAppKeys = async (count) => {
+                chainKeys = [...chainKeys, ...Array.from({ length: count }, (_, n) => appKey(n))];
+                await page.refresh();
+            };
+            const deletedIn = (transaction) => transaction.actions.map(({ type, params }) => `${type} ${params.publicKey}`);
+
+            it('go in one transaction, and only the ticked ones', async () => {
+                __setTestWallet(wallet(ACCOUNT, 'ed25519:FULL'));
+                await addAppKeys(3);
+                expect(checkbox('ed25519:FULL')).to.equal(null);
+                expect(checkbox('ed25519:LEDGER')).to.equal(null);
+                expect(removeSelected().disabled).to.equal(true);
+
+                checkbox('ed25519:APPKEY0').click();
+                checkbox('ed25519:APPKEY1').click();
+                checkbox('ed25519:APPKEY2').click();
+                checkbox('ed25519:APPKEY1').click();
+                expect(removeSelected().textContent).to.equal('Remove selected (2)');
+                const deleting = page.deleteSelectedKeys();
+                const question = await answerModal('true');
+                await deleting;
+
+                expect(question).to.contain('Remove 2 function call keys');
+                expect(question).to.contain('app0.near');
+                expect(question).to.contain('app2.near');
+                expect(question).to.not.contain('app1.near');
+                expect(question).to.not.contain('connected wallet signs with');
+                expect(sent).to.have.lengthOf(1);
+                expect(sent[0].receiverId).to.equal(ACCOUNT);
+                expect(deletedIn(sent[0])).to.deep.equal(['DeleteKey ed25519:APPKEY0', 'DeleteKey ed25519:APPKEY2']);
+                expect(checkbox('ed25519:APPKEY0')).to.equal(null);
+                expect(checkbox('ed25519:APPKEY1').checked).to.equal(false);
+                expect(removeSelected().disabled).to.equal(true);
+            });
+
+            it('leave out a key already gone from the chain, and never take a full access key', async () => {
+                __setTestWallet(wallet(ACCOUNT, 'ed25519:APPKEY1'));
+                await addAppKeys(2);
+                checkbox('ed25519:APPKEY0').click();
+                checkbox('ed25519:APPKEY1').click();
+                page.selectedKeys.add('ed25519:LEDGER');
+                chainKeys = chainKeys.filter(k => k.public_key !== 'ed25519:APPKEY0');
+                const deleting = page.deleteSelectedKeys();
+                expect(await answerModal('true')).to.contain('the key the connected wallet signs with');
+                await deleting;
+                expect(sent.map(deletedIn)).to.deep.equal([['DeleteKey ed25519:APPKEY1']]);
+            });
+
+            it('stay, still ticked, when the answer is no or another account is signed in', async () => {
+                __setTestWallet(wallet(ACCOUNT, null));
+                await addAppKeys(1);
+                checkbox('ed25519:APPKEY0').click();
+                const declined = page.deleteSelectedKeys();
+                await answerModal('false');
+                await declined;
+                __setTestWallet(wallet('someoneelse.near', 'ed25519:X'));
+                const wrongAccount = page.deleteSelectedKeys();
+                expect(await answerModal('true')).to.contain(`Only ${ACCOUNT} can remove its own keys`);
+                await wrongAccount;
+                expect(sent).to.deep.equal([]);
+                expect(checkbox('ed25519:APPKEY0').checked).to.equal(true);
+                expect(removeSelected().disabled).to.equal(false);
+            });
+
+            it('take one transaction per 100, and say how far it got when one is refused', async () => {
+                const accepting = wallet(ACCOUNT, null);
+                __setTestWallet({
+                    ...accepting,
+                    async signAndSendTransaction(params) {
+                        if (sent.length === 1) throw new Error('User rejected');
+                        return accepting.signAndSendTransaction(params);
+                    }
+                });
+                await addAppKeys(101);
+                for (const box of shadowRoot.querySelectorAll('.keyselect')) box.click();
+                const deleting = page.deleteSelectedKeys();
+                expect(await answerModal('true')).to.contain('sign 2 transactions');
+                await deleting;
+                expect(sent.map(({ actions }) => actions.length)).to.deep.equal([100]);
+                expect(shadowRoot.querySelector('#error').hidden).to.equal(false);
+                expect(shadowRoot.querySelector('#error').textContent)
+                    .to.equal('Removed 100 of 101 keys, then stopped: User rejected');
+                expect(removeSelected().textContent).to.equal('Remove selected (1)');
+            });
         });
     });
 });

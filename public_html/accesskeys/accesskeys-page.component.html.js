@@ -23,6 +23,7 @@ export default /*html*/ `<style>
 </style>
 <template id="keyrowtemplate">
     <tr>
+        <td><input type="checkbox" class="form-check-input keyselect"></td>
         <td><span class="publickey"></span></td>
         <td class="keyaccess"></td>
         <td class="keydate keyadded"></td>
@@ -61,10 +62,15 @@ export default /*html*/ `<style>
         <div class="alert alert-danger" id="error" hidden></div>
         <p class="text-muted small mb-2" id="lastusestatus"></p>
         <p class="mb-2" id="summary"></p>
+        <div class="mb-2">
+            <button class="btn btn-sm btn-outline-danger" id="deleteselectedbutton" disabled
+                title="Tick function call keys to remove them together. Full access keys are removed one at a time.">Remove selected (0)</button>
+        </div>
         <div class="table-responsive">
             <table class="table table-sm align-middle">
                 <thead>
                     <tr>
+                        <th></th>
                         <th>Public key</th>
                         <th>Access</th>
                         <th>Added</th>

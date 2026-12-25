@@ -4,6 +4,9 @@ import { getConnectedAccount, signAndSendTransaction } from '../arizgateway/ariz
 import { modalAlert, modalYesNo } from '../ui/modal.js';
 import html from './accesskeys-page.component.html.js';
 
+// The protocol allows 100 actions in one transaction (max_actions_per_receipt).
+const MAX_KEYS_PER_TRANSACTION = 100;
+
 const day = (iso) => iso ? iso.substring(0, 'yyyy-MM-dd'.length) : '?';
 
 function shortKey(publicKey) {
@@ -80,6 +83,8 @@ customElements.define('access-keys-page',
         constructor() {
             super();
             this.attachShadow({ mode: 'open' });
+            // Public keys ticked for removal; only current function call keys.
+            this.selectedKeys = new Set();
             this.readyPromise = this.loadHTML();
         }
 
@@ -94,7 +99,12 @@ customElements.define('access-keys-page',
                 option.text = account;
                 this.accountSelect.appendChild(option);
             }
-            this.accountSelect.addEventListener('change', () => this.showStored());
+            this.accountSelect.addEventListener('change', () => {
+                this.selectedKeys.clear();
+                return this.showStored();
+            });
+            this.deleteSelectedButton = this.shadowRoot.querySelector('#deleteselectedbutton');
+            this.deleteSelectedButton.addEventListener('click', () => this.deleteSelectedKeys());
             this.shadowRoot.querySelector('#refreshbutton').addEventListener('click', () => this.refresh());
             this.shadowRoot.querySelector('#lastusebutton').addEventListener('click', () => this.findLastUses());
 
@@ -154,6 +164,104 @@ customElements.define('access-keys-page',
             }
         }
 
+        /** The connected wallet if it is `account`, which has to sign; otherwise says so and returns null. */
+        async connectedAs(account) {
+            const connected = await getConnectedAccount();
+            if (connected?.accountId === account) return connected;
+            await modalAlert('Sign in as the account',
+                `Only ${account} can remove its own keys. Sign in with a wallet for ${account} and try again.`
+                + (connected ? ` The wallet is now signed in as ${connected.accountId}.` : ''));
+            return null;
+        }
+
+        shownLastUse(publicKey) {
+            return this.shadowRoot.querySelector(`tr[data-publickey="${CSS.escape(publicKey)}"] .keylastused`)?.textContent || '?';
+        }
+
+        showSelectedCount() {
+            this.deleteSelectedButton.textContent = `Remove selected (${this.selectedKeys.size})`;
+            this.deleteSelectedButton.disabled = this.deletingSelected || this.selectedKeys.size === 0;
+        }
+
+        async deleteSelectedKeys() {
+            if (this.deletingSelected) return;
+            this.deletingSelected = true;
+            this.showSelectedCount();
+            const errorElement = this.shadowRoot.querySelector('#error');
+            errorElement.hidden = true;
+            try {
+                await this.confirmAndDeleteSelected();
+            } catch (e) {
+                errorElement.textContent = e.message;
+                errorElement.hidden = false;
+            } finally {
+                this.deletingSelected = false;
+                this.showSelectedCount();
+            }
+        }
+
+        /**
+         * Remove the ticked function call keys together: one transaction with
+         * a DeleteKey for each, or one per 100 keys when there are more. Full
+         * access keys never go this way, whatever is in the selection.
+         */
+        async confirmAndDeleteSelected() {
+            const account = this.accountSelect.value;
+            // One key that is already gone fails the whole transaction, so go
+            // by what the chain says now. Rendering drops those from the selection.
+            const accessKeys = await refreshAccessKeys(account);
+            if (this.accountSelect.value !== account) return;
+            this.render(accessKeys);
+            const publicKeys = [...this.selectedKeys];
+            if (publicKeys.length === 0) {
+                await modalAlert('Already removed', `The selected keys are no longer keys of ${account}.`);
+                return;
+            }
+            const connected = await this.connectedAs(account);
+            if (!connected) return;
+
+            const batches = [];
+            for (let i = 0; i < publicKeys.length; i += MAX_KEYS_PER_TRANSACTION) {
+                batches.push(publicKeys.slice(i, i + MAX_KEYS_PER_TRANSACTION));
+            }
+            const count = `${publicKeys.length} function call ${publicKeys.length === 1 ? 'key' : 'keys'}`;
+            const lines = [`Remove ${count} from ${account}?`, ''];
+            if (batches.length > 1) {
+                lines.push(`One transaction can remove at most ${MAX_KEYS_PER_TRANSACTION} keys, so your wallet will ask you to sign ${batches.length} transactions.`, '');
+            }
+            if (publicKeys.includes(connected.publicKey)) {
+                lines.push(`${shortKey(connected.publicKey)} is the key the connected wallet signs with. Once it is removed, that wallet can no longer act for the account.`, '');
+            }
+            for (const publicKey of publicKeys) {
+                const { observed, notes } = accessKeys.keys[publicKey];
+                lines.push(`${shortKey(publicKey)} · ${observed.permission.receiverId}`,
+                    `Where: ${notes?.label || 'no note'}${notes?.text ? ` · ${notes.text}` : ''} · Last used: ${this.shownLastUse(publicKey)}`, '');
+            }
+            if (!await modalYesNo('Remove access keys', lines.join('\n'))) {
+                return;
+            }
+
+            let removed = 0;
+            let failure = null;
+            for (const batch of batches) {
+                try {
+                    await signAndSendTransaction(account, batch.map(publicKey => ({ type: 'DeleteKey', params: { publicKey } })));
+                } catch (e) {
+                    failure = e;
+                    break;
+                }
+                removed += batch.length;
+            }
+            if (removed > 0) {
+                await this.refresh();
+            }
+            if (failure) {
+                throw new Error(removed > 0
+                    ? `Removed ${removed} of ${publicKeys.length} keys, then stopped: ${failure.message}`
+                    : `The keys were not removed: ${failure.message}`);
+            }
+        }
+
         /**
          * Remove a key from the account, after saying what it is and what
          * goes with it. The account itself has to sign a DeleteKey, so the
@@ -176,13 +284,8 @@ customElements.define('access-keys-page',
                     `This is the last full access key of ${account}. Removing it would leave no one able to manage the account.`);
                 return;
             }
-            const connected = await getConnectedAccount();
-            if (connected?.accountId !== account) {
-                await modalAlert('Sign in as the account',
-                    `Only ${account} can remove its own keys. Sign in with a wallet for ${account} and try again.`
-                    + (connected ? ` The wallet is now signed in as ${connected.accountId}.` : ''));
-                return;
-            }
+            const connected = await this.connectedAs(account);
+            if (!connected) return;
 
             const { observed, notes } = entry;
             const lines = [
@@ -190,15 +293,16 @@ customElements.define('access-keys-page',
                 '',
                 publicKey,
                 `Where: ${notes?.label || 'no note'}`,
-                `Last used: ${this.shadowRoot.querySelector(`tr[data-publickey="${CSS.escape(publicKey)}"] .keylastused`)?.textContent || '?'}`,
+                `Last used: ${this.shownLastUse(publicKey)}`,
                 ''
             ];
             if (connected.publicKey === publicKey) {
                 lines.push('This is the key the connected wallet signs with. Once it is removed, that wallet can no longer act for the account.');
             }
             if (observed.permission.type === 'FullAccess') {
-                lines.push('A wallet that holds only this key loses the account, and can no longer unlock your encrypted storage.'
-                    + ' That is fine as long as another wallet still can.');
+                lines.push('WARNING: this is a full access key. You may lose access to the account if you remove it.'
+                    + ' Only go on if you are sure you still hold another full access key.',
+                    'A wallet that holds only this key loses the account, and can no longer unlock your encrypted storage.');
             }
             if (!await modalYesNo('Remove access key', lines.join('\n'))) {
                 return;
@@ -237,6 +341,11 @@ customElements.define('access-keys-page',
                     + (unlabelled.length ? ` ${unlabelled.length} full access ${unlabelled.length === 1 ? 'key has no note on where it is' : 'keys have no note on where they are'}.` : '');
             }
 
+            const selectable = new Set(current.filter(([, { observed }]) => observed.permission.type === 'FunctionCall')
+                .map(([publicKey]) => publicKey));
+            this.selectedKeys = new Set([...this.selectedKeys].filter(publicKey => selectable.has(publicKey)));
+            this.showSelectedCount();
+
             const template = this.shadowRoot.querySelector('#keyrowtemplate');
             for (const [publicKey, entry] of entries) {
                 const { observed } = entry;
@@ -248,6 +357,19 @@ customElements.define('access-keys-page',
                 const keyElement = row.querySelector('.publickey');
                 keyElement.textContent = shortKey(publicKey);
                 keyElement.title = publicKey;
+
+                const checkbox = row.querySelector('.keyselect');
+                if (selectable.has(publicKey)) {
+                    checkbox.checked = this.selectedKeys.has(publicKey);
+                    checkbox.setAttribute('aria-label', `Select ${shortKey(publicKey)}`);
+                    checkbox.addEventListener('change', () => {
+                        if (checkbox.checked) this.selectedKeys.add(publicKey);
+                        else this.selectedKeys.delete(publicKey);
+                        this.showSelectedCount();
+                    });
+                } else {
+                    checkbox.remove();
+                }
 
                 describeAccess(observed.permission, row.querySelector('.keyaccess'));
                 row.querySelector('.keyadded').textContent = observed.addedBlock
