@@ -5,6 +5,7 @@ import { getEODPrice, getCustomSellPrice, getCustomBuyPrice } from '../pricedata
 import { resolveDecimals } from '../near/intents-tokens.js';
 import { indexSwapLegs, resolveSwapValue, NATIVE_NEAR } from './swap-legs.js';
 import { swapKeyForHash } from '../portfolio/flow-extract.js';
+import { pairSettledSwaps } from './settled-swaps.js';
 import { nameStakingRows, pairOwnTransfers } from './unnamed-near-rows.js';
 
 const fungibleTokenData = {
@@ -135,12 +136,16 @@ export async function calculateYearReportData(fungibleTokenSymbol) {
 
     if (!fungibleTokenSymbol) pairOwnTransfers(nativeByAccount);
 
+    const { swapKeys, refunds } = pairSettledSwaps(fungibleByAccount);
+
     for (const account of accounts) {
         const { arr: transactions, stakingAccounts, stakingEntries } = accountTransactions[account];
         const fungbleTokenTxMap = await getAllFungibleTokenTransactionsByTxHash(account);
 
         for (let n = 0; n < transactions.length; n++) {
             const tx = transactions[n];
+            // Under one hash with the deposit it returned, the two cancel out.
+            tx.hash = refunds.get(tx.hash) ?? tx.hash;
             tx.account = account;
             tx.visibleChangedBalance = Number(tx.changedBalance) * decimalConversionValue;
             // Classify incoming transfers from external accounts:
@@ -234,7 +239,7 @@ export async function calculateYearReportData(fungibleTokenSymbol) {
         }
     }
 
-    const swapLegs = indexSwapLegs({ nativeByAccount, fungibleByAccount });
+    const swapLegs = indexSwapLegs({ nativeByAccount, fungibleByAccount, swapKeys });
 
     const dailyBalances = {};
     let prevDateString;
@@ -314,6 +319,7 @@ export async function calculateYearReportData(fungibleTokenSymbol) {
 
                 if (!allStakingAccounts[tx.signer_id] && !allStakingAccounts[tx.receiver_id]) {
                     if (changedBalanceForHashAllAccounts !== BigInt(0)) {
+                        const swapKey = swapKeys.get(tx.hash) ?? swapKeyForHash(tx.hash);
                         dailyBalances[datestring].flows.push({
                             hash: tx.hash,
                             changed: Number(changedBalanceForHashAllAccounts),
@@ -324,7 +330,9 @@ export async function calculateYearReportData(fungibleTokenSymbol) {
                             // Every token this key moved, this one included,
                             // when it moved more than one. What the profit
                             // step needs to value both sides of a swap alike.
-                            legs: swapLegs.get(swapKeyForHash(tx.hash)) ?? null,
+                            legs: swapLegs.get(swapKey) ?? null,
+                            swapKey,
+                            twoTransactions: swapKeys.has(tx.hash),
                             token: thisToken
                         });
                     }
@@ -564,6 +572,16 @@ export async function calculateProfitLoss(dailyBalances, targetCurrency, token) 
     return { openPositions, closedPositions, dailyBalances };
 }
 
+/** The same limit the flows use for the two sides of a swap (see separateSwaps). */
+const SWAP_TOLERANCE = 0.25;
+
+function sidesMatch(legs, values) {
+    const side = (sign) => legs.filter(leg => (leg.changed > 0n) === (sign > 0));
+    const worth = (sign) => side(sign).reduce((sum, leg) => sum + (values.get(leg) == null ? NaN : Math.abs(values.get(leg))), 0);
+    const got = worth(1), gave = worth(-1);
+    return Math.abs(got - gave) <= Math.max(got, gave) * SWAP_TOLERANCE;
+}
+
 /**
  * Every swap this token took part in on one day, each valued on the one
  * figure both of its sides share. Which figure that is — a stablecoin leg,
@@ -585,6 +603,9 @@ async function valueSwapsOfDay(dailyEntry, datestring, targetCurrency) {
                 : await getEODPrice(targetCurrency, datestring, leg.token);
             values.set(leg, price > 0 ? Number(leg.changed) * Math.pow(10, -decimals) * price : null);
         }
+        // Two transactions were paired on who and when. What they are worth has
+        // the last word: too far apart, or not known, and they are not one trade.
+        if (flow.twoTransactions && !sidesMatch(flow.legs, values)) continue;
         // The venue marks a leg in USD. The gateway prices every token in
         // another currency as its USD price times that day's forex rate, so
         // NEAR in the report currency over NEAR in USD is exactly that rate.
@@ -610,7 +631,7 @@ async function valueSwapsOfDay(dailyEntry, datestring, targetCurrency) {
             amount: Math.abs(flow.changed),
             value: resolved.value,
             detail: {
-                key: swapKeyForHash(flow.hash),
+                key: flow.swapKey ?? swapKeyForHash(flow.hash),
                 valuedBy: resolved.valuedBy,
                 authority: resolved.authority.map(leg => leg.symbol),
                 legs: resolved.legs.map(leg => ({ token: leg.token, symbol: leg.symbol, changed: leg.changed.toString() })),

@@ -34,14 +34,15 @@ export const NATIVE_NEAR = '';
  * @param {object} args
  * @param {Record<string, object[]>} args.nativeByAccount   transactions.json per account, newest first
  * @param {Record<string, object[]>} args.fungibleByAccount  fungible_token_transactions.json per account (confidential rows included), newest first
+ * @param {Map<string, string>} [args.swapKeys]  hash -> key, for swaps settled as two transactions
  * @returns {Map<string, SwapLeg[]>} keyed by swap key; only keys with two or more tokens
  */
-export function indexSwapLegs({ nativeByAccount = {}, fungibleByAccount = {} }) {
+export function indexSwapLegs({ nativeByAccount = {}, fungibleByAccount = {}, swapKeys = new Map() }) {
     // key -> token -> leg
     const byKey = new Map();
     const add = (hash, token, symbol, decimals, changed, usd = null) => {
         if (changed === 0n) return;
-        const key = swapKeyForHash(hash);
+        const key = swapKeys.get(hash) ?? swapKeyForHash(hash);
         if (!byKey.has(key)) byKey.set(key, new Map());
         const legs = byKey.get(key);
         const leg = legs.get(token) ?? { token, symbol, decimals, changed: 0n, usd: 0, marked: 0, rows: 0 };
