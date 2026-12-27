@@ -140,7 +140,7 @@ async function computeYearReport({ year, currency }, { progress = () => { } } = 
         proceeds: r.convertedValue,
         profit: r.profit,
         loss: r.loss,
-        soldIn: r.swap ? `swap, valued by ${r.swap.valuedBy}` : 'day price',
+        soldIn: r.swap ? `swap, valued by ${r.swap.valuedBy}` : r.expense ? 'paid as an expense, day price' : 'day price',
         boughtIn: r.position?.swap ? `swap, valued by ${r.position.swap.valuedBy}` : 'day price',
         swapKey: r.swap?.key ?? null,
     })));

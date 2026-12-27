@@ -5,6 +5,7 @@ import { getEODPrice, getCustomSellPrice, getCustomBuyPrice } from '../pricedata
 import { resolveDecimals } from '../near/intents-tokens.js';
 import { indexSwapLegs, resolveSwapValue, NATIVE_NEAR } from './swap-legs.js';
 import { swapKeyForHash } from '../portfolio/flow-extract.js';
+import { nameStakingRows, pairOwnTransfers } from './unnamed-near-rows.js';
 
 const fungibleTokenData = {
 
@@ -97,7 +98,6 @@ export async function calculateYearReportData(fungibleTokenSymbol) {
 
     for (let account of accounts) {
         const transactions = (await getTransactionsForAccount(account, fungibleTokenSymbol)).filter(tx => tx.balance !== undefined);
-        const fungbleTokenTxMap = await getAllFungibleTokenTransactionsByTxHash(account);
         nativeByAccount[account] = fungibleTokenSymbol ? await getTransactionsForAccount(account) : transactions;
         fungibleByAccount[account] = await getAllFungibleTokenTransactions(account);
 
@@ -115,6 +115,29 @@ export async function calculateYearReportData(fungibleTokenSymbol) {
             }
         }
         deriveChangedBalances(transactions);
+
+        // The pools are read before any row is classified, for every account:
+        // a row that does not name the pool it went to is told from the pool's
+        // own entries, and that has to be known first.
+        const stakingAccounts = await getStakingAccounts(account);
+        const stakingEntries = {};
+        for (const stakingAccount of stakingAccounts) {
+            allStakingAccounts[stakingAccount] = true;
+            // Re-derive earnings from the balance series + principal moves so stored
+            // data collected before the earnings fix (which booked deposits as
+            // rewards) is corrected on read, without needing a re-import.
+            stakingEntries[stakingAccount] = recomputeStakingEarnings(
+                await getStakingRewardsForAccountAndPool(account, stakingAccount, fungibleTokenSymbol));
+        }
+        if (!fungibleTokenSymbol) nameStakingRows(transactions, stakingEntries);
+        accountTransactions[account] = { arr: transactions, stakingAccounts, stakingEntries, stakingBalances: {} };
+    }
+
+    if (!fungibleTokenSymbol) pairOwnTransfers(nativeByAccount);
+
+    for (const account of accounts) {
+        const { arr: transactions, stakingAccounts, stakingEntries } = accountTransactions[account];
+        const fungbleTokenTxMap = await getAllFungibleTokenTransactionsByTxHash(account);
 
         for (let n = 0; n < transactions.length; n++) {
             const tx = transactions[n];
@@ -142,8 +165,9 @@ export async function calculateYearReportData(fungibleTokenSymbol) {
             }
 
             // Classify outgoing transfers to expense accounts:
-            // If receiver is in expenseaccounts and balance decreased, treat as expense (not withdrawal)
-            // Expenses do not trigger FIFO realization — they are costs, not sales.
+            // If receiver is in expenseaccounts and balance decreased, report it as expense, not withdrawal.
+            // The label is only for reporting: paying with a token is a disposal of it, so an
+            // expense realizes profit and loss as a withdrawal does (see calculateProfitLoss).
             if (!accountsMap[tx.receiver_id]
                 && !allStakingAccounts[tx.receiver_id]
                 && tx.changedBalance < 0n
@@ -166,22 +190,8 @@ export async function calculateYearReportData(fungibleTokenSymbol) {
             transactionsByDate[datestring].unshift(tx);
         }
 
-        const stakingAccounts = await getStakingAccounts(account);
-
-        accountTransactions[account] = {
-            arr: transactions,
-            stakingAccounts: stakingAccounts,
-            stakingBalances: {},
-        };
-
         for (let stakingAccount of stakingAccounts) {
-            allStakingAccounts[stakingAccount] = true;
-            // Re-derive earnings from the balance series + principal moves so stored
-            // data collected before the earnings fix (which booked deposits as
-            // rewards) is corrected on read, without needing a re-import.
-            const stakingRewards = recomputeStakingEarnings(
-                await getStakingRewardsForAccountAndPool(account, stakingAccount, fungibleTokenSymbol));
-            for (let stakingReward of stakingRewards) {
+            for (let stakingReward of stakingEntries[stakingAccount]) {
                 const ts = stakingReward.timestamp.substr(0, 'yyyy-MM-dd'.length);
                 const stakingBalances = accountTransactions[account].stakingBalances;
                 if (!stakingBalances[ts]) {
@@ -417,12 +427,14 @@ export async function calculateProfitLoss(dailyBalances, targetCurrency, token) 
             });
         }
 
-        if (dailyEntry.withdrawal > 0) {
+        // What was spent as an expense left as surely as what was withdrawn: it
+        // consumes lots too, or the token paid with would stay on the books.
+        const expense = Number(dailyEntry.expense ?? 0n);
+        if (dailyEntry.withdrawal > 0 || expense > 0) {
             dailyEntry.realizations = [];
 
             const createRealizationsForWithdrawal = (withdrawalAmount, conversionRate) => {
                 let dayRealizedAmount = 0;
-                dailyEntry.convertToCurrencyWithdrawalAmount += withdrawalAmount * conversionRate * decimalConversionValue;
 
                 while (openPositions.length > 0 && dayRealizedAmount < withdrawalAmount) {
                     const position = openPositions[0];
@@ -496,6 +508,11 @@ export async function calculateProfitLoss(dailyBalances, targetCurrency, token) 
                 }
             };
 
+            const withdraw = (amount, rate) => {
+                dailyEntry.convertToCurrencyWithdrawalAmount += amount * rate * decimalConversionValue;
+                createRealizationsForWithdrawal(amount, rate);
+            };
+
             const conversionRate = await getCustomSellPrice(targetCurrency, datestring, token);
 
             let remainingWithdrawal = dailyEntry.withdrawal;
@@ -510,7 +527,7 @@ export async function calculateProfitLoss(dailyBalances, targetCurrency, token) 
                     }
                     if (targetCurrency === customRealizationRate.currency) {
                         remainingWithdrawal -= Number(customRealizationRate.amount);
-                        createRealizationsForWithdrawal(Number(customRealizationRate.amount), customRealizationRate.price);
+                        withdraw(Number(customRealizationRate.amount), customRealizationRate.price);
                         pricedByOwner.add(customRealizationRate.hash);
                     }
                 }
@@ -522,7 +539,7 @@ export async function calculateProfitLoss(dailyBalances, targetCurrency, token) 
                 if (amount <= 0) continue;
                 remainingWithdrawal -= amount;
                 const before = dailyEntry.realizations.length;
-                createRealizationsForWithdrawal(amount, swap.value / (swap.amount * decimalConversionValue));
+                withdraw(amount, swap.value / (swap.amount * decimalConversionValue));
                 for (const entry of dailyEntry.realizations.slice(before)) {
                     entry.swap = swap.detail;
                 }
@@ -530,7 +547,14 @@ export async function calculateProfitLoss(dailyBalances, targetCurrency, token) 
             // Whatever left without a swap behind it: at the day's rate, or the
             // one the owner set for the day.
             if (remainingWithdrawal > 0) {
-                createRealizationsForWithdrawal(remainingWithdrawal, conversionRate);
+                withdraw(remainingWithdrawal, conversionRate);
+            }
+            // An expense at the day's close, the figure the expense column shows.
+            // It is no withdrawal, so it stays out of that column's amount.
+            if (expense > 0) {
+                const before = dailyEntry.realizations.length;
+                createRealizationsForWithdrawal(expense, await getEODPrice(targetCurrency, datestring, token));
+                for (const entry of dailyEntry.realizations.slice(before)) entry.expense = true;
             }
 
             dailyEntry.profit = dayProfit;
