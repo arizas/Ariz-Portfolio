@@ -39,7 +39,7 @@ export default /*html*/ `
         <p class="small text-muted">
             All incoming transfers from external accounts are classified as <strong>deposit</strong> by default.
             Mark accounts as <strong>received</strong> to classify their incoming transfers as external income.
-            Mark accounts as <strong>expense</strong> to classify outgoing transfers as expenses (not withdrawals/realizations).
+            Mark accounts as <strong>expense</strong> to report outgoing transfers as expenses instead of withdrawals. Profit and loss is calculated on them either way: paying with a token is a disposal of it.
             Both deposit and received enter FIFO cost basis at the same price — the distinction is for reporting only.
         </p>
         <div class="filter-group mb-3">
