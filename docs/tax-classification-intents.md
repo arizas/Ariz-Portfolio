@@ -141,7 +141,12 @@ aside when it is under 1 % of the largest leg beside it, so a USDC → BTC trade
 does not sell 0.0005 NEAR for 28 dollars.
 
 Legs are paired on the transaction hash, or on the deposit address for the
-two synthetic halves of a confidential swap. A swap whose legs straddle
+two synthetic halves of a confidential swap. A public intents swap that settles
+as two transactions (the token given goes to a one-time deposit address, and
+another token arrives from whoever filled it within two minutes) is paired on
+that, as long as the two sides are within 25 % of each other in value. If the
+same token comes back from the same address, the trade failed and nothing is
+realized. A swap whose legs straddle
 midnight UTC, or whose other half happened outside the tracked accounts, is
 not paired and stays what it looks like: a plain withdrawal or deposit at the
 day's rate.

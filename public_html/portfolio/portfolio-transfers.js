@@ -449,7 +449,7 @@ export function separatePortfolioTransfers(movements = [], {
 }
 
 /** NEAR's implicit accounts: 64 lowercase hex characters. */
-function isImplicitAccount(account) {
+export function isImplicitAccount(account) {
     return typeof account === 'string' && account.length === 64 && /^[a-f0-9]+$/.test(account);
 }
 
