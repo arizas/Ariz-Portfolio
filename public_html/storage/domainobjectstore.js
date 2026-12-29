@@ -22,6 +22,7 @@ export const expenseaccountsfile = 'expenseaccounts.json';
 export const ignorefungibletokensfile = 'ignorefungibletokens.json';
 export const customexchangeratesfile = 'customexchangerates.json';
 export const currencylistfile = 'currencylist.json';
+export const homecurrencyfile = 'homecurrency.json';
 export const customrealizationratesfile = 'realizations.json';
 export const pricedatadir = 'pricehistory';
 
@@ -607,6 +608,16 @@ export async function getCurrencyList() {
 
 export async function setCurrencyList(currencyList) {
     await writeFile(currencylistfile, JSON.stringify(currencyList, null, 1));
+}
+
+/** The currency the owner wants values in, lowercase, or undefined until they choose one. */
+export async function getHomeCurrency() {
+    if (!(await exists(homecurrencyfile))) return undefined;
+    return JSON.parse(await readTextFile(homecurrencyfile)).currency;
+}
+
+export async function setHomeCurrency(currency) {
+    await writeFile(homecurrencyfile, JSON.stringify({ currency }, null, 1));
 }
 
 export async function setCustomExchangeRates(customExchangeRates) {

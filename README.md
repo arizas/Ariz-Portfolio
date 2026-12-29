@@ -71,7 +71,7 @@ The model matters: of the models that verify, Qwen 3.6 35B A3B, the default, ans
 1. Open the **Accounts** page and add your accounts.
 2. Click **load from server** to download each account's transaction and balance history. After that, the **Update** button on the front page does the daily routine: changes from your other devices, new transactions and prices, confidential histories, and saving. It also says whether there is anything new, and the report pages remind you when their data is from an earlier day.
 3. To include confidential NEAR Intents history, click the shield-lock button next to an account and sign with that account's wallet.
-4. Open **Portfolio** or **Year report**. Choose the target currency in the view settings. Scam airdrops and other tokens you do not want to see are left out of every page and listed under **Settings → Excluded tokens**, where you can exclude more or include one again.
+4. Open **Portfolio** or **Year report**. Values are in your home currency: the app asks for it the first time, and you can change it under **Settings → Home currency**. Year report and Staking rewards have a switch for showing it or not. Scam airdrops and other tokens you do not want to see are left out of every page and listed under **Settings → Excluded tokens**, where you can exclude more or include one again.
 5. Optionally, on the **Storage** page, sign in with your NEAR account and enable sync, so your data is backed up and available on other devices (see below).
 
 The server side (history export, prices, sync) is provided by the Ariz gateway and is paid for with Ariz credits (see the **Ariz credits** page).

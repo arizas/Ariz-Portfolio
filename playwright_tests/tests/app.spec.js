@@ -170,16 +170,17 @@ test("a report with data from an earlier day says so, and updates in place", asy
 test("on a device with no data, every page finishes loading without errors", async ({ page }) => {
   // A new device has no accounts.json until an account is added or the store
   // is synchronized. Reading it used to throw, which stopped each page's setup
-  // halfway: Staking rewards, for one, never filled its currency list.
+  // halfway: Staking rewards, for one, never got its currency switch working.
   const errors = [];
   page.on('pageerror', (err) => errors.push(err.message));
   await page.goto("/");
-  for (const name of ['Portfolio', 'Year report', 'Transactions', 'Staking rewards', 'AI assistant', 'Accounts', 'Counterparties', 'Access keys', 'Storage', 'Ariz credits']) {
+  for (const name of ['Portfolio', 'Year report', 'Transactions', 'Staking rewards', 'AI assistant', 'Accounts', 'Counterparties', 'Access keys', 'Storage', 'Home currency', 'Ariz credits']) {
     await navigateTo(page, name);
     await page.waitForTimeout(300);
   }
   await navigateTo(page, 'Staking rewards');
-  await expect(page.locator('#currencyselect option').first()).toBeAttached();
+  await page.locator('#showcurrency').click();
+  await expect(page.getByText('Choose your home currency')).toBeVisible();
   expect(errors).toEqual([]);
 });
 

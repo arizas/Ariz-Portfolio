@@ -1,4 +1,4 @@
-import { fetchHistoricalPricesFromArizGateway, getEODPriceMap, priceServiceStatus, resetPriceService } from './pricedata.js';
+import { fetchHistoricalPricesFromArizGateway, getEODPriceMap, priceKeyFor, priceServiceStatus, resetPriceService } from './pricedata.js';
 import { ACCESS_TOKEN_SESSION_STORAGE_KEY } from '../arizgateway/arizgatewayaccess.js';
 import { mockWalletAuthenticationData } from '../arizgateway/arizgatewayaccess.spec.js';
 
@@ -50,6 +50,16 @@ describe('when the price service stops answering', () => {
         expect(name).to.equal('PriceServiceNotAnsweringError');
         expect(priceServiceStatus()).to.not.equal(null);
         expect(priceServiceStatus().token).to.equal('NEAR');
+    });
+
+    // Looked up for every day of a report, so once per row without a pause.
+    it('asks for the rate token listing once, not once per lookup', async () => {
+        const calls = stalling();
+        for (let day = 0; day < 5; day++) await priceKeyFor('wrap.near');
+        expect(calls()).to.equal(1);
+        resetPriceService();
+        await priceKeyFor('wrap.near');
+        expect(calls()).to.equal(2);
     });
 
     it('can be asked to try again', async () => {

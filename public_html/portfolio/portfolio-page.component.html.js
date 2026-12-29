@@ -206,13 +206,11 @@ export default /*html*/ `
             <select id="frommonthselect" class="form-select form-select-sm" style="width:auto"></select>
             <select id="fromyearselect" class="form-select form-select-sm" style="width:auto"></select>
         </label>
-        <label class="d-flex align-items-center gap-2 mb-0">
-            <span class="muted small">Currency</span>
-            <select id="currencyselect" class="form-select form-select-sm" style="width:auto"></select>
-        </label>
         <button id="refreshbutton" class="btn btn-sm btn-outline-secondary">Refresh</button>
     </div>
 
+    <p id="currencynote" class="muted small" hidden>Values in <a href="/home-currency" id="homecurrencylink"></a>, your home currency.</p>
+    <div id="homecurrencysetup"></div>
     <div id="portfolio-progress" class="mb-3"></div>
 
     <div id="top-section" class="top-section" hidden>

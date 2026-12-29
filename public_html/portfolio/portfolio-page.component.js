@@ -1,12 +1,10 @@
-import { getCurrencyList } from '../pricedata/pricedata.js';
+import { requireHomeCurrency, wireHomeCurrencyLink } from '../homecurrency/home-currency.js';
 import { calculatePortfolio, calculatePortfolioSeries, calculateFlowDecomposition, DUST_THRESHOLD } from './portfolio-data.js';
 import { renderPortfolioChart } from './portfolio-chart.js';
 import html from './portfolio-page.component.html.js';
 import { browserLocale } from '../util/locale.js';
 import { escapeHtml } from '../util/escape-html.js';
 import { safeTokenName } from '../util/token-name.js';
-
-const PREFERRED_DEFAULT_CURRENCY = 'nok';
 
 const MONTH_NAMES = [
     'January', 'February', 'March', 'April', 'May', 'June',
@@ -34,16 +32,14 @@ customElements.define('portfolio-page',
             this.__calculateFlowDecomposition = calculateFlowDecomposition;
             this.__calculatePortfolioSeries = calculatePortfolioSeries;
             this.excludedNoteEl = this.shadowRoot.querySelector('#excluded-note');
-            this.currencySelect = this.shadowRoot.querySelector('#currencyselect');
             this.fromMonthSelect = this.shadowRoot.querySelector('#frommonthselect');
             this.fromYearSelect = this.shadowRoot.querySelector('#fromyearselect');
             this.refreshButton = this.shadowRoot.querySelector('#refreshbutton');
             this.granularityButtons = [...this.shadowRoot.querySelectorAll('.granularity button')];
 
-            // Chart resolution — reuses the page's currency + from-date; defaults to monthly.
+            // Chart resolution — reuses the home currency + from-date; defaults to monthly.
             this.granularity = 'month';
 
-            this.currencySelect.addEventListener('change', () => this.refresh());
             this.fromMonthSelect.addEventListener('change', () => this.refresh());
             this.fromYearSelect.addEventListener('change', () => this.refresh());
             // Refresh means try everything again, including whatever gave up
@@ -65,17 +61,6 @@ customElements.define('portfolio-page',
         }
 
         async init() {
-            const currencies = await getCurrencyList();
-            currencies.forEach(currency => {
-                const option = document.createElement('option');
-                option.value = currency;
-                option.text = currency.toUpperCase();
-                this.currencySelect.appendChild(option);
-            });
-            if (currencies.includes(PREFERRED_DEFAULT_CURRENCY)) {
-                this.currencySelect.value = PREFERRED_DEFAULT_CURRENCY;
-            }
-
             // "From" date selectors: start of the fiscal period (IB date).
             MONTH_NAMES.forEach((name, idx) => {
                 const opt = document.createElement('option');
@@ -94,6 +79,12 @@ customElements.define('portfolio-page',
             this.fromMonthSelect.value = '0';
             this.fromYearSelect.value = String(currentYear);
 
+            this.homeCurrency = await requireHomeCurrency(this.shadowRoot.querySelector('#homecurrencysetup'));
+            const link = this.shadowRoot.querySelector('#homecurrencylink');
+            link.textContent = this.homeCurrency.toUpperCase();
+            wireHomeCurrencyLink(link);
+            this.shadowRoot.querySelector('#currencynote').hidden = false;
+
             await this.refresh();
         }
 
@@ -106,13 +97,12 @@ customElements.define('portfolio-page',
 
         setBusy(busy, message = '') {
             this.refreshButton.disabled = busy;
-            this.currencySelect.disabled = busy;
             this.progressEl.textContent = message;
             this.progressEl.hidden = !busy && !message;
         }
 
         async refresh(force = false) {
-            const currency = this.currencySelect.value;
+            const currency = this.homeCurrency;
             if (!currency) {
                 return;
             }

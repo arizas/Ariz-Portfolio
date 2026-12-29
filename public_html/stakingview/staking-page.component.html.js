@@ -47,11 +47,14 @@ export default /*html*/ `<style>
     </select>
 </div>
 <div class="col-md-6">
-    <label for="currencyselect" class="form-label">Currency</label>
-    <select class="form-select" aria-label="Select currency" id="currencyselect">
-        <option value="near">NEAR</option>
-    </select>
+    <span class="form-label d-block">Values</span>
+    <div class="form-check form-switch">
+        <input class="form-check-input" type="checkbox" role="switch" id="showcurrency">
+        <label class="form-check-label" for="showcurrency">Show in <span id="homecurrencyname">home currency</span> instead of NEAR</label>
+    </div>
+    <a href="/home-currency" id="homecurrencylink" class="small">Change home currency</a>
 </div>
+<div id="homecurrencysetup" class="mt-3"></div>
 <div id="stakingpoolselect">
 
 </div>
