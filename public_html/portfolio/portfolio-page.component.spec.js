@@ -361,3 +361,44 @@ describe('when the prices are from', () => {
         expect(el.summaryEl.textContent).to.include('Total value now');
     });
 });
+
+describe('which holdings get a card', () => {
+    const holding = over => ({
+        token: 'nep141:x.near', symbol: 'X', displaySymbol: 'X', excluded: false,
+        amount: 1, price: 10, value: 10, costBasis: 5, unrealized: 5, unrealizedPct: 100,
+        priceMissing: false, missingCostBasis: false, realized: 0,
+        ibAmount: 0, ibCostBasis: 0, ibValue: 0, ...over,
+    });
+    const render = holdings => {
+        const el = document.createElement('portfolio-page');
+        el.render({
+            currency: 'nok', fromDate: '2026-01-01', holdings, pricesAsOf: null,
+            totalValue: 10, totalCost: 5, totalUnrealized: 5, totalUnrealizedPct: 100,
+            totalRealized: 4746.53, totalResult: 4751.53, excludedValue: 0,
+            ibValue: 0, stakedAmount: 0,
+        });
+        return el;
+    };
+
+    it('leaves out a token sold out of, and keeps its realized result in the total', () => {
+        const el = render([
+            holding({ displaySymbol: 'HELD' }),
+            holding({ displaySymbol: 'SOLD', amount: 0, price: null, value: null, unrealized: null, realized: 4746.53 }),
+            holding({ displaySymbol: 'OPENED', amount: 0, price: null, value: null, unrealized: null, ibAmount: 1, ibValue: 1047.04 }),
+        ]);
+        const symbols = [...el.holdingsEl.querySelectorAll('.holding-symbol')].map(e => e.textContent);
+        expect(symbols).to.deep.equal(['HELD']);
+        expect(el.summaryEl.textContent.replace(/\D/g, '')).to.include('474653');
+    });
+
+    it('keeps a token that is held but has no price', () => {
+        const el = render([holding({ displaySymbol: 'nZHIPU', amount: 3.0173, price: null, value: null, unrealized: null, priceMissing: true })]);
+        expect(el.holdingsEl.textContent).to.include('nZHIPU');
+        expect(el.holdingsEl.textContent).to.include('no price');
+    });
+
+    it('does not name a liquid-staking token no longer held as excluded', () => {
+        const el = render([holding({ displaySymbol: 'stNEAR', excluded: true, amount: 0, realized: 1 })]);
+        expect(el.excludedNoteEl.hidden).to.equal(true);
+    });
+});

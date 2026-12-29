@@ -1,5 +1,5 @@
 import { getCurrencyList } from '../pricedata/pricedata.js';
-import { calculatePortfolio, calculatePortfolioSeries, calculateFlowDecomposition } from './portfolio-data.js';
+import { calculatePortfolio, calculatePortfolioSeries, calculateFlowDecomposition, DUST_THRESHOLD } from './portfolio-data.js';
 import { renderPortfolioChart } from './portfolio-chart.js';
 import html from './portfolio-page.component.html.js';
 import { browserLocale } from '../util/locale.js';
@@ -246,7 +246,12 @@ customElements.define('portfolio-page',
 
             // Holdings (liquid), with a dedicated staked row on top when present.
             this.holdingsSection.hidden = false;
-            const maxValue = Math.max(1, ...portfolio.holdings.map(h => h.value ?? 0));
+            // Only what is held now. A token sold out of still has its realized
+            // result in the total above, and in the year report; as a card here
+            // it read "value unknown", since nothing asks for the price of a
+            // zero balance.
+            const held = portfolio.holdings.filter(h => h.amount > DUST_THRESHOLD);
+            const maxValue = Math.max(1, ...held.map(h => h.value ?? 0));
             const stakedUnrealizedHtml = portfolio.stakedUnrealized != null
                 ? `<span class="${portfolio.stakedUnrealized >= 0 ? 'gain' : 'loss'}">${formatSigned(portfolio.stakedUnrealized, money)}</span>`
                 : '<span class="muted">not realized</span>';
@@ -266,12 +271,12 @@ customElements.define('portfolio-page',
                     </div>
                 </div>
             ` : '';
-            this.holdingsEl.innerHTML = stakedRow + portfolio.holdings
+            this.holdingsEl.innerHTML = stakedRow + held
                 .map(h => this.renderHolding(h, money, maxValue))
                 .join('');
 
             // Excluded staking note
-            const excludedHoldings = portfolio.holdings.filter(h => h.excluded);
+            const excludedHoldings = held.filter(h => h.excluded);
             if (excludedHoldings.length > 0) {
                 const names = excludedHoldings.map(h => safeTokenName(h.displaySymbol)).join(', ');
                 this.excludedNoteEl.hidden = false;
