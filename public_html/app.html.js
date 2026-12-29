@@ -40,6 +40,7 @@ export default /*html*/ `
                     <button class="nav-link dropdown-toggle" type="button" aria-expanded="false">Settings</button>
                     <ul class="dropdown-menu dropdown-menu-dark">
                         <li><a class="dropdown-item" href="/storage" data-page="storage">Storage</a></li>
+                        <li><a class="dropdown-item" href="/excluded-tokens" data-page="excluded-tokens">Excluded tokens</a></li>
                         <li><a class="dropdown-item" href="/arizcredits" data-page="arizcredits">Ariz credits</a></li>
                     </ul>
                 </div>

@@ -313,6 +313,7 @@ const ROWS = 100_000;
         const excluded = await api.proposeChange({ op: 'excludeToken', args: { contractId: 'spam.near', symbol: 'SPAM', reason: 'no price' } });
         await session.applyChange(excluded.id);
         r.writes.exclusions = await store.getTokenExclusions();
+        r.writes.exclusionsRead = (await api.query({ dataset: 'tokenExclusions' })).rows;
         r.writes.toolList = (await import('/dataagent/agent.js')).TOOLS.map((tool) => tool.name);
         r.writes.recordsUntouched = (await gs.readTextFile(`accountdata/${ACCOUNT}/records.json`)) === before[`accountdata/${ACCOUNT}/records.json`];
 
@@ -398,6 +399,7 @@ const ROWS = 100_000;
     check('an approved change lands through the app API and is seen', w.accountsAfter.join() === `${ACCOUNT},nodata.near,bob.near` && w.seenBySession.includes('bob.near'), w.accountsAfter.join());
     check('a change applies once', /no pending change/.test(w.applyTwice));
     check('a proposal the store has outrun is refused', /already tracked/.test(w.staleProposal));
+    check('an excluded token is read by its contract, without its name', w.exclusionsRead.some((row) => row.contractId === 'spam.near') && !JSON.stringify(w.exclusionsRead).includes('SPAM'), JSON.stringify(w.exclusionsRead));
     check('token exclusion keeps its file format', w.exclusions.excluded[0]?.contractId === 'spam.near' && w.exclusions.excluded[0]?.reason === 'no price' && Array.isArray(w.exclusions.kept), JSON.stringify(w.exclusions));
     check('the toolkit has no raw file or record writer', !w.toolList.some((name) => /file|write|apply|record/i.test(name)), w.toolList.join());
     check('transaction data is untouched by changes', w.recordsUntouched);

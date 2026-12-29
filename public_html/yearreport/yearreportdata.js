@@ -634,6 +634,7 @@ async function valueSwapsOfDay(dailyEntry, datestring, targetCurrency) {
                 key: flow.swapKey ?? swapKeyForHash(flow.hash),
                 valuedBy: resolved.valuedBy,
                 authority: resolved.authority.map(leg => leg.symbol),
+                authorityTokens: resolved.authority.map(leg => leg.token),
                 legs: resolved.legs.map(leg => ({ token: leg.token, symbol: leg.symbol, changed: leg.changed.toString() })),
             },
         });

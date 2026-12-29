@@ -9,10 +9,10 @@
 
 import { allTokensReport } from '../yearreport/all-tokens-collect.js';
 import { calculatePeriodStartAndEndDate } from '../yearreport/yearreport-table-renderer.js';
-import { isExcluded } from '../yearreport/token-exclusions.js';
 import {
-    getAccounts, getAllFungibleTokenEntries, getStoredRecordsFileInfo, getStoredRecordsForAccount, getTokenExclusions,
+    getAccounts, getAllFungibleTokenEntries, getExcludedTokenIds, getStoredRecordsFileInfo, getStoredRecordsForAccount,
 } from '../storage/domainobjectstore.js';
+import { safeTokenName } from '../util/token-name.js';
 import { calculateFlowDecomposition, calculatePortfolio } from '../portfolio/portfolio-data.js';
 import { checkBalancesAgainstChain } from '../near/balance-check.js';
 
@@ -20,8 +20,6 @@ const CURRENCY = /^[a-z]{3,5}$/;
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
 const FIRST_YEAR = 2015;
 const MAX_LISTED = 30;
-// A token's symbol is whatever its minter wrote, sometimes a sentence or a URL.
-const MAX_SYMBOL_CHARS = 40;
 
 const currencyOf = (currency) => {
     const code = String(currency ?? '').toLowerCase();
@@ -52,10 +50,8 @@ export function balanceCheckParams({ account } = {}) {
     return { account };
 }
 
-const symbolText = (symbol) => {
-    const text = String(symbol ?? '');
-    return text.length > MAX_SYMBOL_CHARS ? `${text.slice(0, MAX_SYMBOL_CHARS)}…` : text;
-};
+// A token's symbol is whatever its minter wrote, sometimes a sentence or a URL.
+const symbolText = safeTokenName;
 
 function listed(items) {
     const shown = items.slice(0, MAX_LISTED);
@@ -69,10 +65,9 @@ async function computeYearReport({ year, currency }, { progress = () => { } } = 
     const { periodStartDate, periodEndDate } = calculatePeriodStartAndEndDate(year, 0, 12);
     // The tokens the Year report page reads with every token selected.
     const entries = await getAllFungibleTokenEntries();
-    const exclusions = await getTokenExclusions();
-    const excluded = entries.filter((entry) => isExcluded(exclusions, entry.contractId, entry.symbol));
+    const excluded = await getExcludedTokenIds();
     const report = await allTokensReport({
-        tokens: entries.filter((entry) => !excluded.includes(entry)),
+        tokens: entries,
         periodStartDate, periodEndDate, convertToCurrency: currency,
         onProgress: (message) => progress(`Year report ${year} in ${currency}: ${message}`),
     });
@@ -161,12 +156,13 @@ async function computeYearReport({ year, currency }, { progress = () => { } } = 
         realizedLoss: totals.loss,
         grossDeposits: totals.deposit,
         grossWithdrawals: totals.withdrawal,
-        tokensRead: entries.length - excluded.length + 1,
+        tokensRead: entries.length + 1,
         tokensWithFigures: new Set(tokens.map((t) => t.token)).size,
         realizations: realizations.length,
         daysWithActivity: days.filter((d) => d.tokensMoved.length || d.movedWithoutPrice.length || d.heldWithoutPrice.length).length,
         daysWithTransactionsNotClearlySwaps: days.filter((d) => d.notClearlySwaps > 0).length,
-        excludedByUser: listed(excluded.map((entry) => symbolText(entry.symbol ?? entry.contractId))),
+        // By contract: what a scam calls itself is written for whoever reads it.
+        excludedTokens: listed([...excluded]),
         leftOutAfterAnError: listed(report.failed.map((f) => ({ symbol: symbolText(f.symbol), error: String(f.message).slice(0, 200) }))),
         noMarketInPeriod: listed(report.neverPriced.map((t) => symbolText(t.symbol))),
         movedOnDaysWithoutPrice: listed(totals.unpriced.map(symbolText)),
@@ -236,7 +232,10 @@ export async function computeBalanceCheck({ account }, { check = checkBalancesAg
     const file = await getStoredRecordsFileInfo(account);
     if (!file) throw new Error(`${account} has no stored records to check: fetch its transactions first`);
     progress(`Reading the stored records of ${account}`);
-    const result = await check(account, await getStoredRecordsForAccount(account), { progress });
+    const excluded = await getExcludedTokenIds();
+    const shown = (record) => !excluded.has(record.token_id);
+    const result = await check(account, (await getStoredRecordsForAccount(account)).filter(shown), { progress });
+    result.heldButNotStored = result.heldButNotStored.filter((held) => shown({ token_id: held.token }));
     const of = (status) => result.tokens.filter((token) => token.status === status);
     const brief = ({ token, kind, stored, now, atLastStoredBlock, lastStoredTime, difference, error }) =>
         ({ token, kind, stored, now, atLastStoredBlock, lastStoredTime, difference, error });

@@ -20,6 +20,7 @@ import { getEODPriceMap, isKnownNoPriceToken } from '../pricedata/pricedata.js';
 import { getReceivedAccounts } from '../storage/domainobjectstore.js';
 import { movementsForToken, receivedClassifier, mergedReceivedTypes } from '../portfolio/flow-extract.js';
 import { separateSwaps } from '../portfolio/flow-decomposition.js';
+import { safeTokenName } from '../util/token-name.js';
 import { separatePortfolioTransfers } from '../portfolio/portfolio-transfers.js';
 
 /** Native NEAR is the token whose id is the empty string, everywhere in here. */
@@ -73,7 +74,7 @@ export async function collectAllTokenDays({
     for (const entry of all) {
         const token = entry.contractId;
         const symbol = token === NATIVE_NEAR ? 'NEAR' : (entry.symbol || d.getTokenSymbol(token) || token);
-        onProgress(`Reading ${symbol} (${++done} of ${all.length})`);
+        onProgress(`Reading ${safeTokenName(symbol)} (${++done} of ${all.length})`);
 
         let dailyBalances, tokenTransactions;
         try {

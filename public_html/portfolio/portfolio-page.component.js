@@ -4,6 +4,7 @@ import { renderPortfolioChart } from './portfolio-chart.js';
 import html from './portfolio-page.component.html.js';
 import { browserLocale } from '../util/locale.js';
 import { escapeHtml } from '../util/escape-html.js';
+import { safeTokenName } from '../util/token-name.js';
 
 const PREFERRED_DEFAULT_CURRENCY = 'nok';
 
@@ -272,7 +273,7 @@ customElements.define('portfolio-page',
             // Excluded staking note
             const excludedHoldings = portfolio.holdings.filter(h => h.excluded);
             if (excludedHoldings.length > 0) {
-                const names = excludedHoldings.map(h => h.displaySymbol).join(', ');
+                const names = excludedHoldings.map(h => safeTokenName(h.displaySymbol)).join(', ');
                 this.excludedNoteEl.hidden = false;
                 this.excludedNoteEl.innerHTML =
                     `Excluded from total (treated as staking): ${escapeHtml(names)} `
@@ -318,7 +319,7 @@ customElements.define('portfolio-page',
                 // Refuse rather than guess. An unpriced flow does not make the
                 // answer approximate, it makes it wrong in a way that looks fine.
                 if (r.reason === 'unpriced-flows') {
-                    const names = escapeHtml([...new Set(r.unpriced.map(u => u.symbol || u.token))].join(', '));
+                    const names = escapeHtml([...new Set(r.unpriced.map(u => safeTokenName(u.symbol || u.token)))].join(', '));
                     this.flowsEl.innerHTML = `
                         <div class="flows-body">
                             ${whyRow}
@@ -334,7 +335,7 @@ customElements.define('portfolio-page',
                 const rows = (r.suspect ?? []).slice(0, 8).map(x => `
                     <div class="flow-row">
                         <span class="flow-label">${escapeHtml(x.date ?? '')} ·
-                            ${escapeHtml(x.outTokens.join(', '))} &rarr; ${escapeHtml(x.inTokens.join(', '))}</span>
+                            ${escapeHtml(x.outTokens.map(safeTokenName).join(', '))} &rarr; ${escapeHtml(x.inTokens.map(safeTokenName).join(', '))}</span>
                         <span class="amount">${money(x.outValue)} &rarr; ${money(x.inValue)}
                             <span class="muted">(${(x.gap * 100).toFixed(0)} % apart)</span></span>
                     </div>`).join('');
@@ -368,10 +369,10 @@ customElements.define('portfolio-page',
             // What is left is what was left out, or could not be valued.
             const caveats = [
                 r.ignoredNoMarket.length
-                    ? `Tokens with no market anywhere are left out: ${escapeHtml(r.ignoredNoMarket.join(', '))}.` : '',
+                    ? `Tokens with no market anywhere are left out: ${escapeHtml(r.ignoredNoMarket.map(safeTokenName).join(', '))}.` : '',
                 r.immaterial?.length
                     ? `${r.immaterial.length} movement${r.immaterial.length === 1 ? '' : 's'} in `
-                    + `${escapeHtml([...new Set(r.immaterial.map(u => u.symbol || u.token))].join(', '))} had no price on the day, `
+                    + `${escapeHtml([...new Set(r.immaterial.map(u => safeTokenName(u.symbol || u.token)))].join(', '))} had no price on the day, `
                     + `worth at most ${money(r.immaterial.reduce((a, u) => a + Math.abs(u.estimatedValue ?? 0), 0))} together — `
                     + `too little to change the split.` : '',
                 r.transactionCosts?.length
@@ -415,7 +416,7 @@ customElements.define('portfolio-page',
         }
 
         renderHolding(h, money, maxValue) {
-            const amountText = `${formatTokenAmount(h.amount)} ${escapeHtml(h.symbol)}`;
+            const amountText = `${formatTokenAmount(h.amount)} ${escapeHtml(safeTokenName(h.symbol))}`;
             const priceText = h.price != null ? `@ ${money(h.price)}` : '';
             const valueText = h.value != null ? money(h.value) : '<span class="muted">value unknown</span>';
 

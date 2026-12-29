@@ -3,6 +3,7 @@
 
 import { fetchTransactionsFromAccountingExport, getStoredRecordsForAccount, setUpdateTime, writeConfidentialIntentsHistory, reconcileStoredConfidentialBalances } from '../storage/domainobjectstore.js';
 import { refreshStoredPriceHistories } from '../pricedata/pricedata.js';
+import { excludeStoredNoPriceTokens } from '../yearreport/token-exclusions.js';
 import { openConfidentialSession, fetchConfidentialHistory, fetchConfidentialBalances } from '../near/intentshistory.js';
 
 /**
@@ -41,6 +42,12 @@ export async function fetchAccountsFromExport(accounts, { onProgress = () => { }
             nearCopiesRemoved: result.nearCopies?.removed ?? 0,
             nearCopiesUndecided: result.nearCopies?.undecided ?? 0,
         });
+    }
+    try {
+        await excludeStoredNoPriceTokens();
+    } catch (e) {
+        // The data is in; the list is only a matter of what is shown.
+        console.error('Could not look for tokens without a price', e);
     }
     let prices = { updated: 0, failed: [] };
     let pricesError = null;

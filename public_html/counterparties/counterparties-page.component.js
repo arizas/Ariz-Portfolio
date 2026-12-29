@@ -1,7 +1,8 @@
 import html from './counterparties-page.component.html.js';
-import { getAccounts, getTransactionsForAccount, getAllFungibleTokenTransactions, getReceivedAccounts, setReceivedAccounts, getExpenseAccounts, setExpenseAccounts } from '../storage/domainobjectstore.js';
+import { getAccounts, getTransactionsForAccount, getAllFungibleTokenTransactions, getExcludedTokenIds, getReceivedAccounts, setReceivedAccounts, getExpenseAccounts, setExpenseAccounts } from '../storage/domainobjectstore.js';
 import { getStakingAccounts } from '../near/stakingpool.js';
 import { escapeHtml } from '../util/escape-html.js';
+import { safeTokenName } from '../util/token-name.js';
 
 // Token prices cache, keyed by symbol (uppercase)
 let tokenPricesCache = null;
@@ -253,6 +254,19 @@ customElements.define('counterparties-page',
                 else if (amount < 0n) cp.tokens[symbol].outgoing += -amount;
             }
 
+            // Transfers of excluded tokens are not counted, nor the call that
+            // made one when it moved no NEAR of the account's: whoever sent
+            // only those is not a counterparty anyone has to classify.
+            const excludedTokens = await getExcludedTokenIds();
+            const ftTransactionsByAccount = new Map();
+            const excludedHashes = new Map();
+            for (const account of accounts) {
+                const all = await getAllFungibleTokenTransactions(account);
+                const isExcludedTx = (tx) => excludedTokens.has(tx.ft?.contract_id);
+                ftTransactionsByAccount.set(account, all.filter(tx => !isExcludedTx(tx)));
+                excludedHashes.set(account, new Set(all.filter(isExcludedTx).map(tx => tx.transaction_hash)));
+            }
+
             // Scan NEAR transactions
             for (const account of accounts) {
                 const transactions = await getTransactionsForAccount(account);
@@ -267,6 +281,7 @@ customElements.define('counterparties-page',
                 for (const tx of transactions) {
                     const counterparty = tx.signer_id === account ? tx.receiver_id : tx.signer_id;
                     if (!counterparty || ownAccounts[counterparty] || allStakingAccounts[counterparty]) continue;
+                    if (tx.changedBalance === 0n && excludedHashes.get(account).has(tx.hash)) continue;
 
                     const cp = ensureCounterparty(counterparty);
                     cp.txCount++;
@@ -280,8 +295,7 @@ customElements.define('counterparties-page',
 
             // Scan fungible token transactions
             for (const account of accounts) {
-                const ftTransactions = await getAllFungibleTokenTransactions(account);
-                for (const tx of ftTransactions) {
+                for (const tx of ftTransactionsByAccount.get(account)) {
                     const counterparty = tx.involved_account_id;
                     if (!counterparty || ownAccounts[counterparty] || allStakingAccounts[counterparty]) continue;
 
@@ -403,7 +417,7 @@ customElements.define('counterparties-page',
                         const val = getValue(data);
                         if (val > 0n) {
                             const price = this.tokenPrices?.[symbol.toUpperCase()] || 0;
-                            lines.push(`${formatTokenAmount(val, data.decimals, price)} ${escapeHtml(symbol)}`);
+                            lines.push(`${formatTokenAmount(val, data.decimals, price)} ${escapeHtml(safeTokenName(symbol))}`);
                         }
                     }
                     return lines.join('<br>') || '0';
@@ -413,7 +427,7 @@ customElements.define('counterparties-page',
                     ? (cp.suggestion.suggestion === 'received' ? 'bg-info' : cp.suggestion.suggestion === 'expense' ? 'bg-warning' : 'bg-secondary')
                     : '';
                 const suggestionHtml = cp.suggestion
-                    ? `<span class="badge suggestion-badge ${suggestionBadgeClass}">${cp.suggestion.reason}</span>`
+                    ? `<span class="badge suggestion-badge ${suggestionBadgeClass}">${escapeHtml(cp.suggestion.reason)}</span>`
                     : '';
 
                 const classification = cp.isReceived ? 'received' : cp.isExpense ? 'expense' : 'deposit';
@@ -466,8 +480,12 @@ customElements.define('counterparties-page',
         }
 
         async save() {
-            const receivedAccounts = {};
-            const expenseAccounts = {};
+            // One not on this page keeps what it was classified as: it may only
+            // be here again once a token is included again.
+            const notShown = (stored) => Object.fromEntries(
+                Object.entries(stored).filter(([account]) => !Object.hasOwn(this.counterparties, account)));
+            const receivedAccounts = notShown(await getReceivedAccounts());
+            const expenseAccounts = notShown(await getExpenseAccounts());
             for (const [account, cp] of Object.entries(this.counterparties)) {
                 if (cp.isReceived) {
                     receivedAccounts[account] = { description: cp.description || '' };

@@ -2,6 +2,7 @@ import { getAccounts, getRecordsForAccount } from '../storage/domainobjectstore.
 import { resolveDisplaySymbol, resolveDecimals } from '../near/intents-tokens.js';
 import { setProgressbarValue } from '../ui/progress-bar.js';
 import { sizeToViewportBottom, onViewportLayoutChange } from '../ui/viewport-table-sizer.js';
+import { escapeUrlComponent } from '../util/escape-html.js';
 import html from './transactions-page.component.html.js';
 
 const NEAR_DECIMALS = 24;
@@ -52,7 +53,7 @@ function formatAmount(amountStr, decimals) {
 }
 
 function explorerTxUrl(txHash) {
-    return `https://explorer.near.org/transactions/${txHash}`;
+    return `https://explorer.near.org/transactions/${escapeUrlComponent(txHash)}`;
 }
 
 customElements.define('transactions-page',

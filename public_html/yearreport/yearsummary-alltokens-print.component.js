@@ -1,6 +1,6 @@
 import html from './yearsummary-alltokens-print.component.html.js';
-import { getAccounts, getAllFungibleTokenEntries, getTokenExclusions } from '../storage/domainobjectstore.js';
-import { isExcluded } from './token-exclusions.js';
+import { getAccounts, getAllFungibleTokenEntries } from '../storage/domainobjectstore.js';
+import { safeTokenName } from '../util/token-name.js';
 import { getNumberFormatter, hideProfitLossIfNoConvertToCurrency } from './yearreport-table-renderer.js';
 import { getDecimalConversionValue, getTokenSymbol } from './yearreportdata.js';
 
@@ -43,14 +43,8 @@ customElements.define('yearsummary-alltokens-print',
             let totalProfit = 0;
             let totalLoss = 0;
 
-            const exclusions = await getTokenExclusions();
             for (const tokenEntry of tokens) {
                 const { contractId, symbol } = tokenEntry;
-                // By contract: NPRO and wNEAR each exist natively and inside
-                // intents under one symbol, and excluding one is not both.
-                if (isExcluded(exclusions, contractId, symbol)) {
-                    continue;
-                }
                 const tokenreport = document.createElement('year-report-print');
                 tokenreport.dataset.year = this.year;
                 tokenreport.dataset.month = this.month;
@@ -78,7 +72,7 @@ customElements.define('yearsummary-alltokens-print',
                     const stakingEarnings = result.totalStakingReward;
                     const earnings = result.totalReceived;
                     // Display the symbol (resolved from contract ID if needed)
-                    const displaySymbol = contractId === '' ? 'NEAR' : (getTokenSymbol(contractId) || symbol);
+                    const displaySymbol = contractId === '' ? 'NEAR' : safeTokenName(getTokenSymbol(contractId) || symbol);
                     row.querySelector('.summary_token').innerText = displaySymbol;
                     row.querySelector('.summary_amount').innerText = formatToken(result.outboundBalance.totalBalance * decimalConversionValue);
                     row.querySelector('.summary_balance').innerText = format(result.outboundBalance.convertedTotalBalance);

@@ -11,6 +11,8 @@ import { resolveDecimals, resolveSymbol, normalizeIntentsAssetId } from '../near
 import { applyNearCopyChoices, findNearCopies, gatewayNearBalances, nearCopyKey, resolveNearCopies } from '../near/near-duplicates.js';
 import { createGatewayChain } from '../near/balance-check.js';
 import { fetchAccessKeys, searchLastUses, mergeAccessKeys } from '../near/accesskeys.js';
+import { getTokenMetadataCache } from './token-metadata-cache.js';
+import { hasWebAddress } from '../util/token-name.js';
 
 export const accountdatadir = 'accountdata';
 export const accountsconfigfile = 'accounts.json';
@@ -26,14 +28,17 @@ export const pricedatadir = 'pricehistory';
 const allFungibleTokenSymbols = {};
 
 /**
- * Get all unique fungible token entries (symbol + contract_id pairs)
- * Returns objects with both symbol and contract_id for proper display resolution
+ * Every fungible token in the store, as { symbol, contractId }, without the
+ * ones on the exclude list: a page that lists tokens gets it right by default.
+ * `includeExcluded` is for the page that manages the list. `storedOnly` leaves
+ * out the derived confidential rows, whose names may have to be looked up: with
+ * it, nothing is fetched and nothing written.
  */
-export async function getAllFungibleTokenEntries() {
+export async function getAllFungibleTokenEntries({ includeExcluded = false, storedOnly = false } = {}) {
     const entries = new Map(); // Key by contract_id to avoid duplicates
     const accounts = await getAccounts();
     for (const account of accounts) {
-        const transactions = await getAllFungibleTokenTransactions(account);
+        const transactions = await (storedOnly ? getStoredFungibleTokenTransactions : getAllFungibleTokenTransactions)(account);
         transactions.forEach(transaction => {
             const contractId = transaction.ft.contract_id;
             if (!entries.has(contractId)) {
@@ -44,7 +49,33 @@ export async function getAllFungibleTokenEntries() {
             }
         });
     }
-    return Array.from(entries.values());
+    const all = Array.from(entries.values());
+    if (includeExcluded) return all;
+    const excluded = await excludedIdsAmong(all);
+    return all.filter(entry => !excluded.has(entry.contractId));
+}
+
+/**
+ * The contract ids of every token the app must not show, for data that names a
+ * token by its id alone. What is on the list, and what the rule for web
+ * addresses adds to it (see isExcluded). No network, no writes. That leaves out
+ * names of confidential holdings, which are the intents API's, not a minter's.
+ */
+export async function getExcludedTokenIds() {
+    return excludedIdsAmong(await getAllFungibleTokenEntries({ includeExcluded: true, storedOnly: true }));
+}
+
+async function excludedIdsAmong(entries) {
+    const exclusions = await getTokenExclusions();
+    const metadata = await getTokenMetadataCache();
+    const ids = new Set(exclusions.excluded.map(t => t.contractId).filter(Boolean));
+    for (const { contractId, symbol } of entries) {
+        // The export names a token it could not look up after its contract; the
+        // name the contract gives itself is in the metadata cache then.
+        const ownSymbol = metadata[contractId?.replace(/^nep(141|245):/, '')]?.symbol;
+        if (isExcluded(exclusions, contractId, symbol) || isExcluded(exclusions, contractId, ownSymbol)) ids.add(contractId);
+    }
+    return ids;
 }
 
 export async function getAllFungibleTokenSymbols() {
@@ -100,18 +131,32 @@ export async function setExpenseAccounts(expenseaccounts) {
 }
 
 /**
- * Tokens left out of the year report, and tokens the user put back.
+ * Tokens the app leaves out everywhere, and tokens the user put back.
  *
  * `excluded` is [{ contractId, symbol, reason? }]; reason 'no-price' marks one
  * added because the gateway knows it has no price. `kept` is the contract ids
  * the user included again, so they are not excluded automatically a second
  * time. The file used to be the bare `excluded` array, and still reads as one.
+ *
+ * This is the list as stored. A token named after a web address is excluded
+ * without being on it: ask isExcluded or getExcludedTokenIds.
  */
 export async function getTokenExclusions() {
     if (!(await exists(ignorefungibletokensfile))) return { excluded: [], kept: [] };
     const stored = JSON.parse(await readTextFile(ignorefungibletokensfile));
     if (Array.isArray(stored)) return { excluded: stored, kept: [] };
     return { excluded: stored.excluded ?? [], kept: stored.kept ?? [] };
+}
+
+/**
+ * Whether a token is left out. On the list by contract, or by symbol for an
+ * entry that has none; or its symbol carries a web address and the user has not
+ * put it back. The second is a rule, not a stored entry, so a scam is out of
+ * sight from the moment it arrives and reading never writes.
+ */
+export function isExcluded({ excluded, kept = [] }, contractId, symbol) {
+    return excluded.some(t => t.contractId ? t.contractId === contractId : t.symbol !== undefined && t.symbol === symbol)
+        || (!!contractId && !kept.includes(contractId) && hasWebAddress(symbol));
 }
 
 export async function setTokenExclusions({ excluded, kept }) {
@@ -299,7 +344,8 @@ export async function getStoredRecordsFileInfo(account) {
 }
 
 /**
- * Read the raw V2 records file. Returns an array of BalanceChangeRecord
+ * What the Transactions page lists: the raw V2 records file and the derived
+ * confidential rows, without the excluded tokens. Returns an array of BalanceChangeRecord
  * (one per token balance change at a block), or an empty array if the
  * file doesn't exist yet (i.e. the user hasn't re-fetched from the gateway
  * since this feature shipped).
@@ -308,7 +354,9 @@ export async function getRecordsForAccount(account) {
     const records = await getStoredRecordsForAccount(account);
     // Confidential-bucket rows are derived at read time and never written into
     // records.json — that file is overwritten wholesale by every gateway sync.
-    return records.concat(await getConfidentialRecordsForAccount(account));
+    const excluded = await getExcludedTokenIds();
+    return records.concat(await getConfidentialRecordsForAccount(account))
+        .filter(record => !excluded.has(record.token_id));
 }
 
 function getConfidentialHistoryPath(account) {
