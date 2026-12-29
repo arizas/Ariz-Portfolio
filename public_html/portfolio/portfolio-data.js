@@ -36,7 +36,7 @@ import { decomposeFlows } from './flow-decomposition.js';
 export const EXCLUDED_STAKING_SYMBOLS = new Set(['STNEAR', 'LINEAR', 'NEARX', 'LST']);
 
 const NEAR_TOKEN = ''; // native NEAR is represented by an empty token id in the year report
-const DUST_THRESHOLD = 1e-9;
+export const DUST_THRESHOLD = 1e-9;
 
 const baseCache = new Map(); // currency -> base data (heavy: FIFO + prices)
 const ibCache = new Map();   // `${currency}|${fromDate}` -> Map(token -> ib snapshot)
