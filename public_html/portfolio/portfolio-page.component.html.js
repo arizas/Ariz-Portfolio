@@ -193,21 +193,6 @@ export default /*html*/ `
     @media (max-width: 800px) {
         .top-section { grid-template-columns: 1fr; }
     }
-
-    @media (prefers-color-scheme: dark) {
-        .card-surface, .holding-card { background: #1e1e1e; border-color: #343a40; }
-        .flow-row.sum { border-top-color: rgba(255,255,255,0.12); }
-        .flow-label { color: #adb5bd; }
-        .flow-warn { background: #2b2410; border-color: #5c4a12; color: #ffd970; }
-        .holding-card.excluded { background: #161616; }
-        .metric-card.result { background: #15321f; border-color: #1f5132; }
-        .hero-sub { color: #ced4da; }
-        .chart-panel { background: #1e1e1e; border-color: #343a40; }
-        .granularity, .granularity button { border-color: #343a40; }
-        .granularity button { color: #ced4da; }
-        .granularity button.active { background: #16324f; color: #6ea8fe; }
-        .chart-tooltip { background: #1e1e1e; border-color: #343a40; box-shadow: 0 2px 8px rgba(0,0,0,0.5); }
-    }
 </style>
 
 <div class="portfolio-wrap">
