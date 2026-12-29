@@ -3,6 +3,7 @@ import { browserLocale } from '../util/locale.js';
 import { ALL_TOKENS } from './all-tokens-daily.js';
 import { allTokensReport, collectAllTokenDays } from './all-tokens-collect.js';
 import { escapeHtml } from '../util/escape-html.js';
+import { safeTokenName } from '../util/token-name.js';
 
 const numDecimals = 2;
 
@@ -58,16 +59,16 @@ export async function renderYearReportTable({ shadowRoot, token, year, convertTo
     return await renderPeriodReportTable({ shadowRoot, token, periodEndDate, periodStartDate, convertToCurrency, perRowFunction, tokens, onProgress });
 }
 
-export async function renderMonthPeriodReportTable({ shadowRoot, token, year, month, periodLengthMonths, convertToCurrency, perRowFunction, tokens, excluded, onProgress }) {
+export async function renderMonthPeriodReportTable({ shadowRoot, token, year, month, periodLengthMonths, convertToCurrency, perRowFunction, tokens, excludeNoMarket, onProgress }) {
     const { periodStartDate, periodEndDate } = calculatePeriodStartAndEndDate(year, month, periodLengthMonths);
     console.log(year, month, periodLengthMonths, periodStartDate, periodEndDate);
-    return await renderPeriodReportTable({ shadowRoot, token, periodEndDate, periodStartDate, convertToCurrency, perRowFunction, tokens, excluded, onProgress });
+    return await renderPeriodReportTable({ shadowRoot, token, periodEndDate, periodStartDate, convertToCurrency, perRowFunction, tokens, excludeNoMarket, onProgress });
 }
 
-export async function renderPeriodReportTable({ shadowRoot, token, periodStartDate, periodEndDate, convertToCurrency, perRowFunction, tokens, excluded, onProgress, collect }) {
+export async function renderPeriodReportTable({ shadowRoot, token, periodStartDate, periodEndDate, convertToCurrency, perRowFunction, tokens, excludeNoMarket, onProgress, collect }) {
     if (token === ALL_TOKENS) {
         return await renderAllTokensPeriodTable({
-            shadowRoot, periodStartDate, periodEndDate, convertToCurrency, perRowFunction, tokens, excluded, onProgress, collect,
+            shadowRoot, periodStartDate, periodEndDate, convertToCurrency, perRowFunction, tokens, excludeNoMarket, onProgress, collect,
         });
     }
     // Switching back from the combined view: those columns mean what they say
@@ -111,7 +112,7 @@ export async function renderPeriodReportTable({ shadowRoot, token, periodStartDa
     const tokenNumberFormatter = getNumberFormatter();
     // Escaped: it lands in innerHTML, and a token's symbol is whatever its
     // minter wrote — or, on the print page, whatever the URL says.
-    const symbol = escapeHtml(token === '' ? 'NEAR' : (getTokenSymbol(token) || token));
+    const symbol = escapeHtml(token === '' ? 'NEAR' : safeTokenName(getTokenSymbol(token) || token));
     const formatTokenAmount = (amount) => {
         return `<span class="token_amount">${tokenNumberFormatter(amount * decimalConversionValue)} ${symbol}</span>`;
     };
@@ -238,7 +239,7 @@ export async function renderPeriodReportTable({ shadowRoot, token, periodStartDa
  */
 export async function renderAllTokensPeriodTable({
     shadowRoot, periodStartDate, periodEndDate, convertToCurrency, perRowFunction, tokens,
-    excluded = [], onProgress = () => { }, collect = collectAllTokenDays,
+    excludeNoMarket = async () => new Set(), onProgress = () => { }, collect = collectAllTokenDays,
 }) {
     const yearReportTable = shadowRoot.querySelector('#dailybalancestable');
     while (yearReportTable.lastElementChild) {
@@ -296,15 +297,15 @@ Open a day to see every token's own deposits and withdrawals.`);
     }
     if (failed.length) {
         yearReportTable.appendChild(messageRow(
-            `Left out: ${failed.map(f => `${f.symbol} (${f.message})`).join(', ')}. The totals below are short those tokens.`));
+            `Left out: ${failed.map(f => `${safeTokenName(f.symbol)} (${f.message})`).join(', ')}. The totals below are short those tokens.`));
     }
-    if (excluded.length) {
+    // Those just excluded for having no price are not named: excluded tokens are
+    // shown on their own page and nowhere else.
+    const nowExcluded = await excludeNoMarket(neverPriced);
+    const noMarket = neverPriced.filter(t => !nowExcluded.has(t.token));
+    if (noMarket.length) {
         yearReportTable.appendChild(messageRow(
-            `Excluded, so not read: ${nameList(excluded)}. Edit the list under Excluded tokens.`));
-    }
-    if (neverPriced.length) {
-        yearReportTable.appendChild(messageRow(
-            `No market in this period, so not counted: ${nameList(neverPriced.map(t => t.symbol))}.`));
+            `No market in this period, so not counted: ${nameList(noMarket.map(t => t.symbol))}.`));
     }
     if (totals.unvalued.length) {
         yearReportTable.appendChild(messageRow(
@@ -404,7 +405,7 @@ Open a day to see every token's own deposits and withdrawals.`);
 // An airdropped token can carry a whole sentence, or a URL, as its symbol. The
 // line is about which tokens were left out, not about reproducing their bait.
 function nameList(symbols, limit = 6) {
-    const shown = symbols.slice(0, limit).map(s => s.length > 14 ? `${s.substring(0, 14)}\u2026` : s);
+    const shown = symbols.slice(0, limit).map(safeTokenName).map(s => s.length > 14 ? `${s.substring(0, 14)}\u2026` : s);
     const rest = symbols.length - shown.length;
     return rest > 0 ? `${shown.join(', ')} and ${rest} more` : shown.join(', ');
 }

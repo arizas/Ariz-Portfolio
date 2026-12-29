@@ -6,6 +6,7 @@ import './transactions/transactions-page.component.js';
 import './stakingview/staking-page.component.js';
 import './storage/storage-page.component.js';
 import './counterparties/counterparties-page.component.js';
+import './excludedtokens/excluded-tokens-page.component.js';
 import './portfolio/portfolio-page.component.js';
 import './yearreport/yearreport-page.component.js';
 import './arizcredits/arizcredits-page.component.js';
@@ -122,7 +123,7 @@ class AppNearNumbersComponent extends HTMLElement {
 
         const loginButton = this.shadowRoot.querySelector('#loginbutton');
         const refreshLoginButton = async () => {
-            loginButton.innerHTML = (await isSignedIn()) ? 'Logout' : 'Login';
+            loginButton.textContent = (await isSignedIn()) ? 'Logout' : 'Login';
         };
         loginButton.addEventListener('click', async () => {
             // near-connect resolves in-page (no redirect), so refresh the label

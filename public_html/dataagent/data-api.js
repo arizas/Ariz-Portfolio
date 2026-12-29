@@ -18,7 +18,7 @@
 import {
     accountsconfigfile, depositaccountsfile, getAccounts, setAccounts, getConfidentialIntentsHistory,
     getDepositAccounts, getExpenseAccounts, getHistoricalPriceData, getReceivedAccounts,
-    getStakingRewardsForAccountAndPool, getStoredFungibleTokenTransactions, getStoredRecordsForAccount,
+    getAllFungibleTokenEntries, getExcludedTokenIds, getStakingRewardsForAccountAndPool, getStoredFungibleTokenTransactions, getStoredRecordsForAccount,
     getStoredStakingPools, getTokenExclusions, getTransactionsForAccount, listStoredPriceHistories,
     setExpenseAccounts, setNearCopyChoice, setReceivedAccounts,
 } from '../storage/domainobjectstore.js';
@@ -28,7 +28,9 @@ import { refreshStoredPriceHistories } from '../pricedata/pricedata.js';
 import { fetchAccountsFromExport, fetchConfidentialForAccount } from '../accounts/account-actions.js';
 import { exists } from '../storage/gitstorage.js';
 import { checkStoreFiles } from '../storage/store-check.js';
-import { excludeToken, includeToken, isExcluded } from '../yearreport/token-exclusions.js';
+import { excludeToken, includeToken } from '../yearreport/token-exclusions.js';
+import { CONFIDENTIAL_TOKEN_PREFIX, normalizeIntentsAssetId } from '../near/intents-tokens.js';
+import { safeTokenName } from '../util/token-name.js';
 import { balanceCheckParams, createReports, portfolioParams, yearReportParams } from './reports.js';
 
 /** The most one answer to a script may carry; it pages for the rest. */
@@ -64,18 +66,22 @@ const DATASETS = {
         perAccount: true,
         load: ({ account }) => getStoredFungibleTokenTransactions(account),
         tokens: (row) => [row.ft?.contract_id, row.ft?.symbol],
+        contracts: (row) => [row.ft?.contract_id],
     },
     records: {
         description: 'Stored balance changes of an account from the accounting export, with balance_before and balance_after.',
         perAccount: true,
         load: ({ account }) => getStoredRecordsForAccount(account),
         tokens: (row) => [row.token_id],
+        contracts: (row) => [row.token_id],
     },
     confidentialHistory: {
         description: 'Confidential intents history of an account, as fetched.',
         perAccount: true,
         load: ({ account }) => getConfidentialIntentsHistory(account),
         tokens: (row) => [row.originAsset, row.destinationAsset],
+        contracts: (row) => [row.originAsset, row.destinationAsset].filter(Boolean)
+            .map((asset) => `${CONFIDENTIAL_TOKEN_PREFIX}${normalizeIntentsAssetId(asset)}`),
     },
     staking: {
         description: 'Staking balances of an account, one row per pool and day, with the pool in `pool`.',
@@ -93,7 +99,14 @@ const DATASETS = {
         description: 'Stored daily prices, one row per token, currency and date.',
         load: async () => {
             const rows = [];
+            // A history is filed under a ticker, which an excluded token may
+            // share with a real one: only one that is nobody else's is left out.
+            const all = await getAllFungibleTokenEntries({ includeExcluded: true, storedOnly: true });
+            const excluded = await getExcludedTokenIds();
+            const shown = new Set(['NEAR', ...all.filter((t) => !excluded.has(t.contractId)).map((t) => t.symbol)]);
+            const hidden = new Set([...excluded, ...all.filter((t) => excluded.has(t.contractId)).map((t) => t.symbol)]);
             for (const { token, currency } of await listStoredPriceHistories()) {
+                if (hidden.has(token) && !shown.has(token)) continue;
                 const prices = await getHistoricalPriceData(token, currency);
                 for (const date of Object.keys(prices)) rows.push({ token, currency, date, price: prices[date] });
             }
@@ -102,13 +115,16 @@ const DATASETS = {
         tokens: (row) => [row.token],
     },
     tokenExclusions: {
-        description: 'Tokens left out of the year report, and tokens the user chose to keep.',
+        description: 'Tokens left out of every page, report and dataset here, by contract, and tokens the user chose to keep.',
         load: async () => {
             const { excluded, kept } = await getTokenExclusions();
-            return [...excluded.map((token) => ({ status: 'excluded', ...token })),
+            // Without their names: those of scams are written to be acted on.
+            return [...[...await getExcludedTokenIds()].map((contractId) => ({
+                status: 'excluded', contractId, reason: excluded.find((token) => token.contractId === contractId)?.reason,
+            })),
                 ...kept.map((contractId) => ({ status: 'kept', contractId }))];
         },
-        tokens: (row) => [row.contractId, row.symbol],
+        tokens: (row) => [row.contractId],
     },
     counterparties: {
         description: 'Accounts the user categorized as deposit, received or expense counterparties.',
@@ -154,6 +170,17 @@ const DATASETS = {
         tokens: (row) => [row.token],
     },
 };
+
+/** The rows without those that are only about excluded tokens, as on the pages. */
+async function withoutExcluded(dataset, loading) {
+    const rows = await loading;
+    if (!dataset.contracts) return rows;
+    const excluded = await getExcludedTokenIds();
+    return rows.filter((row) => {
+        const contracts = dataset.contracts(row);
+        return !contracts.length || !contracts.every((contract) => excluded.has(contract));
+    });
+}
 
 const REPORT_PARAMS = { year: yearReportParams, portfolio: portfolioParams, balances: balanceCheckParams };
 const NEEDS = { year: ['year', 'currency'], portfolio: ['currency', 'fromDate'], balances: ['account'] };
@@ -268,7 +295,7 @@ const accountsChange = (accountId) => ({
 // a fetch, and the next sync would overwrite an edit.
 // The price refresh counts; the page wants a sentence.
 const priceProgress = (progress) => (done, total, token, currency) => progress(token
-    ? `Updating prices: ${token} in ${currency} (${done + 1} of ${total})`
+    ? `Updating prices: ${safeTokenName(token)} in ${currency} (${done + 1} of ${total})`
     : `Updated ${total} price histories`);
 
 const CHANGES = {
@@ -282,24 +309,25 @@ const CHANGES = {
         apply: async ({ accountId }) => setAccounts([...await accountsChange(accountId).read(), accountId]),
     },
     excludeToken: {
-        describe: ({ contractId, symbol, reason }) => `Leave ${symbol ?? contractId} out of the year report${reason ? ` (${reason})` : ''}`,
+        describe: ({ contractId, symbol, reason }) => `Exclude ${symbol ? `${safeTokenName(symbol)} (${contractId})` : contractId} from every page and report${reason ? ` (${reason})` : ''}`,
         check: async ({ contractId, symbol, reason }) => {
             if (!CONTRACT_ID.test(contractId ?? '')) throw new Error(`not a valid token contract: ${contractId}`);
             if (symbol !== undefined && (typeof symbol !== 'string' || symbol.length > 64)) throw new Error('symbol must be a short string');
             if (reason !== undefined && (typeof reason !== 'string' || reason.length > 200)) throw new Error('reason must be a short string');
-            if (isExcluded(await getTokenExclusions(), contractId, symbol)) throw new Error(`${contractId} is already excluded`);
+            if ((await getExcludedTokenIds()).has(contractId)) throw new Error(`${contractId} is already excluded`);
         },
         apply: ({ contractId, symbol, reason }) => excludeToken({ contractId, symbol }, reason),
     },
     includeToken: {
-        describe: ({ contractId }) => `Put ${contractId} back in the year report`,
+        describe: ({ contractId }) => `Include ${contractId} again on every page and in the reports`,
         check: async ({ contractId }) => {
             if (!CONTRACT_ID.test(contractId ?? '')) throw new Error(`not a valid token contract: ${contractId}`);
-            if (!(await getTokenExclusions()).excluded.some((token) => token.contractId === contractId)) {
+            if (!(await getExcludedTokenIds()).has(contractId)) {
                 throw new Error(`${contractId} is not excluded`);
             }
         },
-        apply: ({ contractId }) => includeToken(contractId),
+        apply: async ({ contractId }) => includeToken(contractId,
+            (await getAllFungibleTokenEntries({ includeExcluded: true })).find((token) => token.contractId === contractId)?.symbol),
     },
     removeAccount: {
         describe: ({ accountId }) => `Stop tracking ${accountId}. Its stored data stays in the repository`,
@@ -416,7 +444,7 @@ const CHANGES = {
 // Pages the assistant may open for the user, in a new tab so the conversation
 // stays. Storage is here rather than a sync action: syncing is the Storage
 // page's own guided flow, with its key unlock and signatures.
-const PAGES = ['portfolio', 'year-report', 'transactions', 'staking', 'counterparties', 'accounts', 'storage', 'arizcredits'];
+const PAGES = ['portfolio', 'year-report', 'transactions', 'staking', 'counterparties', 'accounts', 'storage', 'excluded-tokens', 'arizcredits'];
 
 function pagePath({ page, year, currency } = {}) {
     if (page === 'year-summary-print') {
@@ -472,7 +500,7 @@ export function createDataSession({
         const scope = scopeOf(args);
         const key = JSON.stringify([args.dataset, scope]);
         if (!loaded.has(key)) {
-            loaded.set(key, Promise.resolve(dataset.load(scope, reports)).catch((error) => {
+            loaded.set(key, withoutExcluded(dataset, dataset.load(scope, reports)).catch((error) => {
                 loaded.delete(key);
                 throw dataset.report ? error : new Error(`the stored ${args.dataset} data could not be read, run checkData (${error?.name ?? 'error'})`);
             }));

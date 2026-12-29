@@ -1,6 +1,8 @@
 // NEAR Intents token metadata resolver
 // Fetches token metadata once per app load and caches it for runtime symbol resolution
 
+import { safeTokenName } from '../util/token-name.js';
+
 const INTENTS_TOKENS_API = 'https://1click.chaindefuser.com/v0/tokens';
 
 // Cache for intents token metadata (populated on first access)
@@ -176,6 +178,9 @@ function getBlockchainDisplayName(blockchain) {
  * @returns {string} Display symbol with optional suffix
  */
 export function getDisplaySymbol(contractId, rawSymbol, blockchain) {
+    // A contract id shown for want of a name stays whole: it is an account
+    // name, which cannot carry anything, and a shortened one identifies nothing.
+    if (rawSymbol !== contractId && rawSymbol !== stripConfidentialPrefix(contractId)) rawSymbol = safeTokenName(rawSymbol);
     if (isIntentsToken(contractId)) {
         const bucketLabel = isConfidentialToken(contractId) ? 'Confidential' : 'NEAR Intents';
         const networkName = blockchain ? getBlockchainDisplayName(blockchain) : null;

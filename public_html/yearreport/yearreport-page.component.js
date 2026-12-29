@@ -1,11 +1,12 @@
 import { getCurrencyList } from '../pricedata/pricedata.js';
 import html from './yearreport-page.component.html.js';
-import { getAllFungibleTokenEntries, getTokenExclusions } from '../storage/domainobjectstore.js';
-import { isExcluded, excludeToken, includeToken, excludeNoPriceTokens } from './token-exclusions.js';
+import { getAllFungibleTokenEntries, getExcludedTokenIds } from '../storage/domainobjectstore.js';
+import { excludeNoPriceTokens } from './token-exclusions.js';
 import { ALL_TOKENS } from './all-tokens-daily.js';
 import { resolveDisplaySymbol } from '../near/intents-tokens.js';
 import { renderMonthPeriodReportTable, getNumberFormatter, getAmountFormatter } from './yearreport-table-renderer.js';
 import { escapeHtml, escapeUrlComponent } from '../util/escape-html.js';
+import { safeTokenName } from '../util/token-name.js';
 import { sizeToViewportBottom, onViewportLayoutChange } from '../ui/viewport-table-sizer.js';
 
 // The attached deposit is yoctoNEAR, as a decimal string too long for a Number
@@ -54,7 +55,7 @@ customElements.define('year-report-page',
             for (let year = this.year; year >= 2020; year--) {
                 const yearOption = document.createElement('option');
                 yearOption.value = year;
-                yearOption.innerHTML = `${year}`;
+                yearOption.textContent = `${year}`;
                 if (year === this.year) {
                     yearOption.selected = true;
                 }
@@ -69,7 +70,7 @@ customElements.define('year-report-page',
             for (let month = 0; month < 12; month++) {
                 const monthOption = document.createElement('option');
                 monthOption.value = month;
-                monthOption.innerHTML = `${new Date(2020,month,1).toLocaleDateString('en-US', {month: 'long'})}`;
+                monthOption.textContent = `${new Date(2020,month,1).toLocaleDateString('en-US', {month: 'long'})}`;
                 if (month === this.month) {
                     monthOption.selected = true;
                 }
@@ -89,6 +90,8 @@ customElements.define('year-report-page',
             const tokenselect = this.shadowRoot.querySelector('#tokenselect');
             const tokenEntries = await getAllFungibleTokenEntries();
             this.tokenEntries = tokenEntries;
+            // The other side of a swap can be one, and is not named then.
+            this.excludedTokenIds = await getExcludedTokenIds();
             this.displaySymbols = new Map();
             for (const entry of tokenEntries) {
                 const symboloption = document.createElement('option');
@@ -115,15 +118,10 @@ customElements.define('year-report-page',
             currencyselect.addEventListener('change', () => this.updateView(currencyselect.value, numDecimals, tokenselect.value));
             tokenselect.addEventListener('change', () => this.updateView(currencyselect.value, numDecimals, tokenselect.value));
             this.tokenSelect = tokenselect;
-            this.exclusions = await getTokenExclusions();
-            this.renderExclusions();
-            this.shadowRoot.querySelector('#exclude_selected_token_button').addEventListener('click', async () => {
-                const contractId = tokenselect.value;
-                const entry = this.tokenEntries.find(e => e.contractId === contractId);
-                if (!entry) return;
-                this.exclusions = await excludeToken(entry);
-                this.renderExclusions();
-                if (this.token === ALL_TOKENS) await this.refreshView();
+            this.shadowRoot.querySelector('#excludedtokenslink').addEventListener('click', (evt) => {
+                if (!window.goToPage) return;
+                evt.preventDefault();
+                window.goToPage('excluded-tokens');
             });
             this.updateView(currencyselect.value, numDecimals, tokenselect.value);
 
@@ -181,7 +179,7 @@ customElements.define('year-report-page',
             // the transactions are collected before the never-priced check. The
             // table beside this one builds the same strings as text nodes for
             // exactly that reason; here they become markup, so they are escaped.
-            const label = (t) => escapeHtml(this.displaySymbols?.get(t.token) ?? t.symbol ?? '');
+            const label = (t) => escapeHtml(this.displaySymbols?.get(t.token) ?? safeTokenName(t.symbol));
 
             const all = [...(transactions ?? [])]
                 .sort((a, b) => Number(BigInt(a.block_timestamp) - BigInt(b.block_timestamp)));
@@ -241,7 +239,8 @@ customElements.define('year-report-page',
             const formatUnits = (n) => Intl.NumberFormat(undefined, { maximumFractionDigits: 6 }).format(n);
             const valuedBy = (r) => {
                 const by = r.swap?.valuedBy;
-                const who = (r.swap?.authority ?? []).map(escapeHtml).join(', ');
+                const who = (r.swap?.authority ?? []).map((name, i) =>
+                    this.excludedTokenIds?.has(r.swap.authorityTokens?.[i]) ? 'excluded token' : escapeHtml(safeTokenName(name))).join(', ');
                 if (by === 'fiat') return `the venue's fiat mark${who ? ` for ${who}` : ''}`;
                 if (by === 'stablecoin') return `the ${who} leg of the swap`;
                 if (by === 'destination') return `the ${who} received`;
@@ -312,41 +311,24 @@ ${isFungible(tx) ? `<td>${escapeHtml(tx.involved_account_id ?? '')}</td><td>${es
         }
 
         /**
-         * The exclude list, editable, and the token selector saying which of
-         * its tokens are on it. Excluded tokens stay selectable on their own:
-         * that is how to see why one is there.
+         * Exclude the tokens the price service knows have no price, so the next
+         * report does not read them at all. Only that answer: a token merely
+         * unpriced this period may be one not yet listed. Returns the contract
+         * ids now excluded, which the report then does not name either.
          */
-        renderExclusions() {
-            const { excluded } = this.exclusions;
-            const list = this.shadowRoot.querySelector('#excludedlist');
-            this.shadowRoot.querySelector('#excludedcount').innerText = excluded.length;
-            list.innerHTML = excluded.map((t, i) => `<li class="d-flex align-items-center gap-2 mb-1">
-                <span>${escapeHtml(this.displaySymbols?.get(t.contractId) ?? t.symbol ?? t.contractId)}</span>
-                ${t.reason === 'no-price' ? '<span class="text-muted">no price</span>' : ''}
-                <button class="btn btn-sm btn-outline-secondary py-0" data-index="${i}">Include again</button>
-            </li>`).join('') || '<li class="text-muted">None.</li>';
-            list.querySelectorAll('button[data-index]').forEach(button => button.addEventListener('click', async () => {
-                this.exclusions = await includeToken(excluded[Number(button.dataset.index)].contractId);
-                this.renderExclusions();
-                if (this.token === ALL_TOKENS) await this.refreshView();
-            }));
-            for (const option of this.tokenSelect?.options ?? []) {
-                const entry = this.tokenEntries?.find(e => e.contractId === option.value);
-                if (!entry) continue;
-                const name = this.displaySymbols.get(entry.contractId);
-                option.text = isExcluded(this.exclusions, entry.contractId, entry.symbol) ? `${name} (excluded)` : name;
+        async excludeNoMarketTokens(neverPriced) {
+            const noMarket = neverPriced.filter(t => t.noMarket).map(t => ({ contractId: t.token, symbol: t.symbol }));
+            const added = new Set((await excludeNoPriceTokens(noMarket)).map(t => t.contractId));
+            this.tokenEntries = this.tokenEntries.filter(entry => !added.has(entry.contractId));
+            for (const option of [...this.tokenSelect.options]) {
+                if (added.has(option.value)) option.remove();
             }
-            const selected = this.tokenEntries?.find(e => e.contractId === this.tokenSelect?.value);
-            this.shadowRoot.querySelector('#exclude_selected_token_button').disabled =
-                !selected || isExcluded(this.exclusions, selected.contractId, selected.symbol);
+            return added;
         }
 
         async refreshView() {
-            this.renderExclusions();
             const progress = this.shadowRoot.querySelector('#reportprogress');
-            const excludedEntries = (this.tokenEntries ?? [])
-                .filter(e => isExcluded(this.exclusions, e.contractId, e.symbol));
-            const result = await renderMonthPeriodReportTable({
+            await renderMonthPeriodReportTable({
                 shadowRoot: this.shadowRoot,
                 token: this.token,
                 month: this.month,
@@ -354,8 +336,8 @@ ${isFungible(tx) ? `<td>${escapeHtml(tx.involved_account_id ?? '')}</td><td>${es
                 year: this.year,
                 convertToCurrency: this.convertToCurrency,
                 numDecimals: this.numDecimals,
-                tokens: (this.tokenEntries ?? []).filter(e => !excludedEntries.includes(e)),
-                excluded: excludedEntries.map(e => this.displaySymbols.get(e.contractId) ?? e.symbol),
+                tokens: this.tokenEntries ?? [],
+                excludeNoMarket: (neverPriced) => this.excludeNoMarketTokens(neverPriced),
                 onProgress: (message) => { if (progress) progress.innerText = message; },
                 perRowFunction: async ({
                     datestring,
@@ -367,7 +349,7 @@ ${isFungible(tx) ? `<td>${escapeHtml(tx.involved_account_id ?? '')}</td><td>${es
                     flows
                 }) => {
                     row.querySelector('.show_transactions_button').addEventListener('click', () => {
-                        this.transactionsModalElement.querySelector('.modal-title').innerHTML = `Transactions ${datestring}`;
+                        this.transactionsModalElement.querySelector('.modal-title').textContent = `Transactions ${datestring}`;
                         this.transactionsModalElement.querySelector('.modal-body').innerHTML =
                             this.transactionsModalBody({
                                 transactions: transactionsByDate[datestring],
@@ -380,15 +362,6 @@ ${isFungible(tx) ? `<td>${escapeHtml(tx.involved_account_id ?? '')}</td><td>${es
             // The last token read is not news once the table is there, and left
             // standing it makes a finished report look like it is still working.
             if (progress) progress.innerText = '';
-            // A token the price service knows has no price goes on the list, so
-            // the next report does not read it at all. Only that answer: a
-            // token merely unpriced this period may be one not yet listed.
-            const noMarket = (result?.neverPriced ?? []).filter(t => t.noMarket)
-                .map(t => ({ contractId: t.token, symbol: t.symbol }));
-            if (noMarket.length && (await excludeNoPriceTokens(noMarket)).length) {
-                this.exclusions = await getTokenExclusions();
-                this.renderExclusions();
-            }
             // Once, after the table is built — not once per rendered row.
             this._sizeTableViewport();
         }

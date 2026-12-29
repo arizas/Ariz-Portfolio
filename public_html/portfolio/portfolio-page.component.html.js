@@ -65,7 +65,9 @@ export default /*html*/ `
 
     .holding-card {
         display: grid;
-        grid-template-columns: 1fr auto;
+        /* minmax(0, …): a long name wraps instead of widening the card past the screen. */
+        grid-template-columns: minmax(0, 1fr) auto;
+        overflow-wrap: anywhere;
         gap: 0.25rem 1rem;
         align-items: center;
         border: 1px solid #e9ecef;
@@ -78,7 +80,7 @@ export default /*html*/ `
     .holding-head { display: flex; align-items: baseline; gap: 0.5rem; flex-wrap: wrap; }
     .holding-symbol { font-weight: 600; font-size: 1.05rem; }
     .holding-amount { color: #6c757d; font-size: 0.9rem; }
-    .holding-values { text-align: right; }
+    .holding-values { text-align: right; overflow-wrap: normal; }
     .holding-value { font-weight: 600; font-size: 1.05rem; }
     .holding-pl { font-size: 0.9rem; }
 

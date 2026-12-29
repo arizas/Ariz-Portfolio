@@ -20,7 +20,7 @@
 // currency (baseCache). IB (which depends on the "from" date) is a CPU-only
 // truncated FIFO pass, cached per currency+date.
 
-import { getAllFungibleTokenEntries } from '../storage/domainobjectstore.js';
+import { getAllFungibleTokenEntries, getTokenExclusions } from '../storage/domainobjectstore.js';
 import {
     calculateYearReportData,
     calculateProfitLoss,
@@ -40,6 +40,10 @@ const DUST_THRESHOLD = 1e-9;
 
 const baseCache = new Map(); // currency -> base data (heavy: FIFO + prices)
 const ibCache = new Map();   // `${currency}|${fromDate}` -> Map(token -> ib snapshot)
+
+// What the exclude list was when the caches were filled. It can change on its own
+// page, through the assistant or by a sync, and none of them know about this one.
+let cachedExclusions;
 
 export function clearPortfolioCache() {
     baseCache.clear();
@@ -100,6 +104,11 @@ export function nearLiquidStakedRaw(dailyBalances, before) {
  * prices/value/unrealized, and keeps each token's daily balances for IB passes.
  */
 async function computeBase(currency, onProgress, force) {
+    const exclusions = JSON.stringify(await getTokenExclusions());
+    if (exclusions !== cachedExclusions) {
+        clearPortfolioCache();
+        cachedExclusions = exclusions;
+    }
     if (!force && baseCache.has(currency)) {
         return baseCache.get(currency);
     }

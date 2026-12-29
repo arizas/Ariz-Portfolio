@@ -3,6 +3,7 @@ import { fetchAccountsFromExport, fetchConfidentialForAccount } from './account-
 import accountsPageComponentHtml from './accounts-page.component.html.js';
 import { modalAlert } from '../ui/modal.js';
 import { escapeHtml } from '../util/escape-html.js';
+import { safeTokenName } from '../util/token-name.js';
 import { accountsconfigfile, getAccounts, setAccounts } from '../storage/domainobjectstore.js';
 import { exists } from '../storage/gitstorage.js';
 // Static imports on purpose — a dynamic import() breaks the single-file dist
@@ -43,7 +44,7 @@ customElements.define('accounts-page',
                         onProgress: (message) => setProgressbarValue('indeterminate', message),
                         onPriceProgress: (done, total, token, currency) =>
                             setProgressbarValue(total ? done / total : 'indeterminate',
-                                token ? `Updating prices: ${token} in ${currency.toUpperCase()} (${done + 1} of ${total})` : 'Updating prices'),
+                                token ? `Updating prices: ${safeTokenName(token)} in ${currency.toUpperCase()} (${done + 1} of ${total})` : 'Updating prices'),
                     });
                     for (const fetched of result.fetched) {
                         console.log(`Loaded ${fetched.newTransactions} NEAR transactions, ${fetched.newTokenTransactions} token transactions and staking data for ${fetched.stakingPools} pools for ${fetched.account}`);

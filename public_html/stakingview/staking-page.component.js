@@ -77,7 +77,7 @@ customElements.define('staking-page',
                 const option = stakingPoolOptionTemplate.cloneNode(true).content;
                 option.querySelector('input').id = stakingAccount;
                 option.querySelector('label').htmlFor = stakingAccount;
-                option.querySelector('label').innerHTML = stakingAccount;
+                option.querySelector('label').textContent = stakingAccount;
                 option.querySelector('input').addEventListener('click', async () => {
                     const rewards = await getStakingRewardsForAccountAndPool(account, stakingAccount);
 
@@ -99,17 +99,17 @@ customElements.define('staking-page',
                         const convertedDeposit = conversionRate * (rewardData.deposit) / 1e+24;
                         const convertedWithdrawal = conversionRate * (rewardData.withdrawal) / 1e+24;
 
-                        stakingRewardRow.querySelector('.stakingrewardrow_datetime').innerHTML = transactionDateString;
+                        stakingRewardRow.querySelector('.stakingrewardrow_datetime').textContent = transactionDateString;
 
-                        stakingRewardRow.querySelector('.stakingrewardrow_balance').innerHTML = (conversionRate *
+                        stakingRewardRow.querySelector('.stakingrewardrow_balance').textContent = (conversionRate *
                             (rewardData.balance / 1e+24)
                         ).toFixed(numDecimals);
-                        stakingRewardRow.querySelector('.stakingrewardrow_earnings').innerHTML = convertedEarnings.toFixed(numDecimals);
-                        stakingRewardRow.querySelector('.stakingrewardrow_deposit').innerHTML = convertedDeposit.toFixed(numDecimals);
-                        stakingRewardRow.querySelector('.stakingrewardrow_withdrawal').innerHTML = convertedWithdrawal.toFixed(numDecimals);
+                        stakingRewardRow.querySelector('.stakingrewardrow_earnings').textContent = convertedEarnings.toFixed(numDecimals);
+                        stakingRewardRow.querySelector('.stakingrewardrow_deposit').textContent = convertedDeposit.toFixed(numDecimals);
+                        stakingRewardRow.querySelector('.stakingrewardrow_withdrawal').textContent = convertedWithdrawal.toFixed(numDecimals);
                         this.stakingRewardsTable.appendChild(stakingRewardRow);
                     }
-                    this.shadowRoot.querySelector('#totalEarnings').innerHTML = totalEarnings.toFixed(numDecimals);
+                    this.shadowRoot.querySelector('#totalEarnings').textContent = totalEarnings.toFixed(numDecimals);
                     // The table only has rows to scroll from here on.
                     this._sizeTableViewport();
                 });

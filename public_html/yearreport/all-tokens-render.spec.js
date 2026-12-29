@@ -22,7 +22,7 @@ const contribution = (over = {}) => ({
     ...over,
 });
 
-async function render(collectResult, { convertToCurrency = 'nok', perRowFunction = async () => { }, excluded } = {}) {
+async function render(collectResult, { convertToCurrency = 'nok', perRowFunction = async () => { }, excludeNoMarket } = {}) {
     const shadowRoot = table();
     const result = await renderPeriodReportTable({
         shadowRoot,
@@ -31,7 +31,7 @@ async function render(collectResult, { convertToCurrency = 'nok', perRowFunction
         periodEndDate: new Date('2026-03-05'),
         convertToCurrency,
         perRowFunction,
-        excluded,
+        excludeNoMarket,
         collect: async () => ({
             contributions: [], transactionsByDate: {}, failed: [], neverPriced: [], flowsByDate: {},
             pricesUnavailable: {},
@@ -182,10 +182,15 @@ describe('what it will not add up quietly', () => {
         expect(body.innerText).to.not.include('no price:');
     });
 
-    // A total that is short some tokens says so, even when the user chose it.
-    it('names the tokens left out by the exclude list', async () => {
-        const { body } = await render({ contributions: [contribution({ deposit: 1000 })] }, { excluded: ['ARIZ', 'MOON'] });
-        expect(body.innerText).to.include('Excluded, so not read: ARIZ, MOON');
+    // Excluded tokens are shown on their own page only, also in the report that
+    // is the one to find they have no price.
+    it('does not name a token it has just excluded', async () => {
+        const { body } = await render({
+            contributions: [contribution({ deposit: 1000 })],
+            neverPriced: [{ token: 'scam.near', symbol: 'SCAM', noMarket: true }, { token: 'ariz.near', symbol: 'ARIZ' }],
+        }, { excludeNoMarket: async (tokens) => new Set(tokens.filter((t) => t.noMarket).map((t) => t.token)) });
+        expect(body.innerText).to.include('ARIZ');
+        expect(body.innerText).to.not.include('SCAM');
     });
 
     // Refusing is what the flow panel does; a year of days cannot disappear over
