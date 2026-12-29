@@ -1,6 +1,6 @@
 Build the Ariz Portfolio app and deploy it as the live frontend at https://arizportfolio.near.page.
 
-The ariz-gateway repo (https://github.com/ArizHQ/ariz-gateway) should be cloned as a sibling directory to this repo.
+The ariz-gateway repo (https://github.com/arizas/ariz-gateway) should be cloned as a sibling directory to this repo.
 
 ## How serving works (since the web4 bodyUrl switch)
 
