@@ -121,11 +121,6 @@ export function renderPortfolioChart(container, data, opts = {}) {
                 .value-chart-svg .grid { stroke: #e9ecef; stroke-width: 1; }
                 .value-chart-svg .axis { fill: #6c757d; font-size: 11px; font-family: inherit; }
                 .value-chart-svg .cross { stroke: #adb5bd; stroke-width: 1; stroke-dasharray: 3 3; }
-                @media (prefers-color-scheme: dark) {
-                    .value-chart-svg .grid { stroke: #2c2c2a; }
-                    .value-chart-svg .axis { fill: #9a9a94; }
-                    .value-chart-svg .cross { stroke: #6c6c68; }
-                }
             </style>
             ${grid}
             <path d="${stakedArea}" fill="${STAKED_FILL}"/>
