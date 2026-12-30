@@ -1,7 +1,7 @@
 import '../yearreport/yearreport-print.component.js';
 import { renderPeriodReportTable } from '../yearreport/yearreport-table-renderer.js';
 import { ALL_TOKENS } from '../yearreport/all-tokens-daily.js';
-import { setAccounts, writeTransactions, writeFungibleTokenTransactions, setHistoricalPriceData, getAllFungibleTokenEntries, writeAccountingRecords } from '../storage/domainobjectstore.js';
+import { setAccounts, writeTransactions, writeFungibleTokenTransactions, setHistoricalPriceData, setHomeCurrency, getAllFungibleTokenEntries, writeAccountingRecords } from '../storage/domainobjectstore.js';
 import { setSkipFetchingPrices, clearPriceHistoryCache } from '../pricedata/pricedata.js';
 import { createDataSession } from './data-api.js';
 import { computeBalanceCheck, createReports, MAX_REPORTS_PER_SESSION } from './reports.js';
@@ -89,6 +89,22 @@ describe('the data agent\'s reports', () => {
         expect(summary.leftOutAfterAnError).to.deep.equal([]);
     });
 
+    it('uses the home currency when none is named, and asks when there is none', async () => {
+        const { api } = createDataSession();
+        const refusal = await api.yearReport({ year: 2025 }).catch((e) => e.message);
+        expect(refusal).to.include('not set a home currency');
+        await setHomeCurrency('nok');
+        try {
+            expect((await api.yearReport({ year: 2025 })).currency).to.equal('nok');
+            const { rows } = await api.query({ dataset: 'yearReportDays', year: 2025, where: [['takenOut', '>', 0]] });
+            expect(rows.map((row) => row.date)).to.deep.equal(['2025-06-01']);
+            const { summary } = await api.proposeChange({ op: 'openPage', args: { page: 'year-summary-print', year: 2025 } });
+            expect(summary).to.include('in NOK');
+        } finally {
+            await setHomeCurrency(undefined);
+        }
+    });
+
     it('lets the agent find the days and sales behind a total', async () => {
         const { api } = createDataSession();
         const out = await api.query({ dataset: 'yearReportDays', year: 2025, currency: 'nok', where: [['takenOut', '>', 0]] });
@@ -125,12 +141,12 @@ describe('the data agent\'s reports', () => {
     it('says what a report dataset needs, and refuses what is not a year or a currency', async () => {
         const { api } = createDataSession();
         const listed = await api.listDatasets();
-        expect(listed.find((d) => d.dataset === 'yearReportDays').needs).to.deep.equal(['year', 'currency']);
+        expect(listed.find((d) => d.dataset === 'yearReportDays').needs).to.deep.equal(['year']);
         expect(listed.find((d) => d.dataset === 'records').needs).to.deep.equal(['account']);
         for (const bad of [{ year: 'abc', currency: 'nok' }, { year: 1999, currency: 'nok' }, { year: 2025, currency: '../x' }, { year: 2025 }]) {
             let error;
             try { await api.query({ dataset: 'yearReportDays', ...bad }); } catch (e) { error = e; }
-            expect(error?.message, JSON.stringify(bad)).to.match(/year must be|currency must be/);
+            expect(error?.message, JSON.stringify(bad)).to.match(/year must be|currency must be|no currency given/);
         }
     });
 

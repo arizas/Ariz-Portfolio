@@ -58,6 +58,7 @@ export default /*html*/ `<style>
         white-space: nowrap;
     }
 </style>
+<div id="homecurrencysetup"></div>
 <div class="row">
     <div class="col-md-2">
         <label for="yearselect" class="form-label">Select start year</label>   
@@ -79,10 +80,12 @@ export default /*html*/ `<style>
         </select>        
     </div>
     <div class="col-md-2">
-        <label for="currencyselect" class="form-label">Currency</label>
-        <select class="form-select" aria-label="Select conversion currency" id="currencyselect">
-            <option value="">No conversion</option>
-        </select>        
+        <span class="form-label d-block">Values</span>
+        <div class="form-check form-switch">
+            <input class="form-check-input" type="checkbox" role="switch" id="showcurrency" disabled>
+            <label class="form-check-label" for="showcurrency">Show in <span id="homecurrencyname">home currency</span></label>
+        </div>
+        <a href="/home-currency" id="homecurrencylink" class="small">Change home currency</a>
     </div>
     <div class="col-md-2" style="text-align: right">
         <button class="btn btn-light" id="print_all_tokens_button">Print (all tokens)</button>

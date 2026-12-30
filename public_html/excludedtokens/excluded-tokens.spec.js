@@ -15,7 +15,7 @@ import { setSkipFetchingPrices } from '../pricedata/pricedata.js';
 import { clearMemoryCache } from '../storage/token-metadata-cache.js';
 import { writeFile } from '../storage/gitstorage.js';
 import {
-    getReceivedAccounts, getTokenExclusions, setAccounts, setCurrencyList, setReceivedAccounts, setTokenExclusions, writeAccountingRecords,
+    getReceivedAccounts, getTokenExclusions, setAccounts, setCurrencyList, setHomeCurrency, setReceivedAccounts, setTokenExclusions, writeAccountingRecords,
     writeFungibleTokenTransactions, writeTransactions,
 } from '../storage/domainobjectstore.js';
 
@@ -57,6 +57,7 @@ describe('excluded tokens', () => {
             ? new Response('[]', { status: 200 }) : new Response('{}', { status: 404 }));
         await setAccounts([ME]);
         await setCurrencyList(['usd']);
+        await setHomeCurrency('usd');
         await writeFile('token-metadata.json', JSON.stringify(Object.fromEntries(
             TOKENS.map(({ id, symbol }) => [id, { symbol, decimals: 2 }]))));
         clearMemoryCache();

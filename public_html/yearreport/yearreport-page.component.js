@@ -1,6 +1,6 @@
-import { getCurrencyList } from '../pricedata/pricedata.js';
+import { requireHomeCurrency, wireHomeCurrencyLink } from '../homecurrency/home-currency.js';
 import html from './yearreport-page.component.html.js';
-import { getAllFungibleTokenEntries, getExcludedTokenIds } from '../storage/domainobjectstore.js';
+import { getAllFungibleTokenEntries, getExcludedTokenIds, getHomeCurrency } from '../storage/domainobjectstore.js';
 import { excludeNoPriceTokens } from './token-exclusions.js';
 import { ALL_TOKENS } from './all-tokens-daily.js';
 import { resolveDisplaySymbol } from '../near/intents-tokens.js';
@@ -37,6 +37,13 @@ export function formatAttachedDeposit(yocto) {
     const fraction = padded.slice(-24).replace(/0+$/, '');
     return fraction ? `${whole}.${fraction}` : whole;
 }
+
+// Whether this device shows the report in the home currency. On until turned
+// off: without a currency there is no profit and loss.
+const SHOW_CURRENCY_KEY = 'yearreport_show_currency';
+
+/** Stops a render whose settings have changed since it started. */
+class SupersededError extends Error { }
 
 customElements.define('year-report-page',
     class extends HTMLElement {
@@ -106,30 +113,34 @@ customElements.define('year-report-page',
                 tokenselect.appendChild(symboloption);
             }
 
-            const currencyselect = this.shadowRoot.querySelector('#currencyselect');
-            (await getCurrencyList()).forEach(currency => {
-                const currencyoption = document.createElement('option');
-                currencyoption.value = currency;
-                currencyoption.text = currency.toUpperCase();
-                currencyselect.appendChild(currencyoption);
+            this.homeCurrency = await getHomeCurrency();
+            this.showCurrency = this.shadowRoot.querySelector('#showcurrency');
+            this.showCurrency.addEventListener('change', () => {
+                localStorage.setItem(SHOW_CURRENCY_KEY, this.showCurrency.checked ? 'on' : 'off');
+                this.applySettings();
             });
-
-            const numDecimals = 2;
-            currencyselect.addEventListener('change', () => this.updateView(currencyselect.value, numDecimals, tokenselect.value));
-            tokenselect.addEventListener('change', () => this.updateView(currencyselect.value, numDecimals, tokenselect.value));
+            tokenselect.addEventListener('change', () => this.applySettings());
+            wireHomeCurrencyLink(this.shadowRoot.querySelector('#homecurrencylink'));
             this.tokenSelect = tokenselect;
             this.shadowRoot.querySelector('#excludedtokenslink').addEventListener('click', (evt) => {
                 if (!window.goToPage) return;
                 evt.preventDefault();
                 window.goToPage('excluded-tokens');
             });
-            this.updateView(currencyselect.value, numDecimals, tokenselect.value);
+            this.applySettings();
+            // The report without values is there meanwhile.
+            if (!this.homeCurrency) {
+                requireHomeCurrency(this.shadowRoot.querySelector('#homecurrencysetup')).then((currency) => {
+                    this.homeCurrency = currency;
+                    this.applySettings();
+                });
+            }
 
             this.shadowRoot.querySelector('#print_current_token_button').addEventListener('click', () => {
                 window.open(`year-report-print?token=${encodeURIComponent(this.token)}&year=${this.year}&month=${this.month}&nummonths=${this.periodLengthMonths}&currency=${this.convertToCurrency}`);
             });
             this.shadowRoot.querySelector('#print_all_tokens_button').addEventListener('click', () => {
-                window.open(`yearsummary-alltokens-print?year=${this.year}&month=${this.month}&nummonths=${this.periodLengthMonths}&currency=${this.convertToCurrency}`);
+                window.open(`yearsummary-alltokens-print?year=${this.year}&month=${this.month}&nummonths=${this.periodLengthMonths}&currency=${this.homeCurrency ?? ''}`);
             });
             this.transactionsModalElement = this.shadowRoot.querySelector('#show_transactions_modal');
             this.showTransactionsModal = new bootstrap.Modal(this.transactionsModalElement);
@@ -158,6 +169,25 @@ customElements.define('year-report-page',
         _sizeTableViewport() {
             sizeToViewportBottom(this.shadowRoot.querySelector('#dailybalancescontainer'),
                 { hasContent: this.shadowRoot.querySelector('#dailybalancestable')?.childElementCount > 0 });
+        }
+
+        /**
+         * Show what the token list and the switch say. Every token together is
+         * always in the home currency, since amounts of different tokens cannot
+         * be added: the switch is locked on then, and gets the owner's own
+         * choice back with the next single token.
+         */
+        applySettings() {
+            const token = this.tokenSelect.value;
+            const allTokens = token === ALL_TOKENS;
+            const show = !!this.homeCurrency && (allTokens || localStorage.getItem(SHOW_CURRENCY_KEY) !== 'off');
+            this.showCurrency.checked = show;
+            this.showCurrency.disabled = allTokens || !this.homeCurrency;
+            this.showCurrency.title = allTokens ? 'All tokens can only be added together in a currency' : '';
+            if (this.homeCurrency) {
+                this.shadowRoot.querySelector('#homecurrencyname').textContent = this.homeCurrency.toUpperCase();
+            }
+            return this.updateView(show ? this.homeCurrency : '', 2, token);
         }
 
         async updateView(convertToCurrency, numDecimals, token) {
@@ -326,7 +356,31 @@ ${isFungible(tx) ? `<td>${escapeHtml(tx.involved_account_id ?? '')}</td><td>${es
             return added;
         }
 
+        /**
+         * One render at a time, the last one with the latest settings: two at
+         * once would both append their rows to the one table.
+         */
         async refreshView() {
+            this._stale = true;
+            this._rendering ??= (async () => {
+                try {
+                    while (this._stale) {
+                        this._stale = false;
+                        try {
+                            await this.renderReport();
+                        } catch (e) {
+                            // Whatever went wrong in an outdated report is not news.
+                            if (!this._stale) throw e;
+                        }
+                    }
+                } finally {
+                    this._rendering = undefined;
+                }
+            })();
+            return this._rendering;
+        }
+
+        async renderReport() {
             const progress = this.shadowRoot.querySelector('#reportprogress');
             await renderMonthPeriodReportTable({
                 shadowRoot: this.shadowRoot,
@@ -348,6 +402,7 @@ ${isFungible(tx) ? `<td>${escapeHtml(tx.involved_account_id ?? '')}</td><td>${es
                     tokenBreakdown,
                     flows
                 }) => {
+                    if (this._stale) throw new SupersededError();
                     row.querySelector('.show_transactions_button').addEventListener('click', () => {
                         this.transactionsModalElement.querySelector('.modal-title').textContent = `Transactions ${datestring}`;
                         this.transactionsModalElement.querySelector('.modal-body').innerHTML =

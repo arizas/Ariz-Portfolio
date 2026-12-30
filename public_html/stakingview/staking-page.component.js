@@ -1,9 +1,14 @@
-import { getCurrencyList, getEODPrice } from '../pricedata/pricedata.js';
+import { getEODPrice } from '../pricedata/pricedata.js';
 import { getStakingAccounts } from '../near/stakingpool.js';
 
-import { getAccounts, getStakingRewardsForAccountAndPool } from '../storage/domainobjectstore.js';
+import { getAccounts, getHomeCurrency, getStakingRewardsForAccountAndPool } from '../storage/domainobjectstore.js';
 import { sizeToViewportBottom, onViewportLayoutChange } from '../ui/viewport-table-sizer.js';
+import { requireHomeCurrency, wireHomeCurrencyLink } from '../homecurrency/home-currency.js';
 import html from './staking-page.component.html.js';
+
+// Whether this device shows rewards in the home currency rather than in NEAR.
+const SHOW_CURRENCY_KEY = 'staking_show_currency';
+const NUM_DECIMALS = 2;
 
 customElements.define('staking-page',
     class extends HTMLElement {
@@ -26,22 +31,15 @@ customElements.define('staking-page',
                 accountselect.appendChild(accountoption);
             }));
 
-            const numDecimals = 2;
-            const currencyselect = this.shadowRoot.querySelector('#currencyselect');
-            (await getCurrencyList()).forEach(currency => {
-                const currencyoption = document.createElement('option');
-                currencyoption.value = currency;
-                currencyoption.text = currency.toUpperCase();
-                currencyselect.appendChild(currencyoption);
-            });
+            this.accountSelect = accountselect;
+            accountselect.addEventListener('change', () => this.updateView(accountselect.value));
 
-            const viewSettingsChange = () => {
-                const account = accountselect.value;
-                const currency = currencyselect.value;
-                this.updateView(account, currency, numDecimals);
-            };
-            accountselect.addEventListener('change', viewSettingsChange);
-            currencyselect.addEventListener('change', viewSettingsChange);
+            this.showCurrency = this.shadowRoot.querySelector('#showcurrency');
+            this.homeCurrency = await getHomeCurrency();
+            this.nameHomeCurrency();
+            this.showCurrency.checked = !!this.homeCurrency && localStorage.getItem(SHOW_CURRENCY_KEY) === 'on';
+            this.showCurrency.addEventListener('change', () => this.changeCurrency());
+            wireHomeCurrencyLink(this.shadowRoot.querySelector('#homecurrencylink'));
 
             return this.shadowRoot;
         }
@@ -66,56 +64,72 @@ customElements.define('staking-page',
                 { hasContent: this.stakingRewardsTable?.childElementCount > 0 });
         }
 
-        async updateView(account, convertToCurrency, numDecimals) {
+        nameHomeCurrency() {
+            if (!this.homeCurrency) return;
+            this.shadowRoot.querySelector('#homecurrencyname').textContent = this.homeCurrency.toUpperCase();
+        }
+
+        async changeCurrency() {
+            const setup = this.shadowRoot.querySelector('#homecurrencysetup');
+            setup.replaceChildren();
+            if (this.showCurrency.checked && !this.homeCurrency) {
+                this.homeCurrency = await requireHomeCurrency(setup);
+                this.nameHomeCurrency();
+            }
+            localStorage.setItem(SHOW_CURRENCY_KEY, this.showCurrency.checked ? 'on' : 'off');
+            await this.showRewards();
+        }
+
+        async updateView(account) {
+            this.stakingPool = undefined;
+            this.showRewards();
             const stakingAccounts = await getStakingAccounts(account);
+            // Another account was chosen while this one was read.
+            if (account !== this.accountSelect.value) return;
             const stakingPoolOptionTemplate = this.shadowRoot.getElementById('stakingpoolselectoption');
             const stakingPoolSelect = this.shadowRoot.getElementById('stakingpoolselect');
-            while (stakingPoolSelect.lastElementChild) {
-                stakingPoolSelect.removeChild(stakingPoolSelect.lastElementChild);
-            }
-            stakingAccounts.forEach(async stakingAccount => {
+            stakingPoolSelect.replaceChildren();
+            stakingAccounts.forEach(stakingAccount => {
                 const option = stakingPoolOptionTemplate.cloneNode(true).content;
                 option.querySelector('input').id = stakingAccount;
                 option.querySelector('label').htmlFor = stakingAccount;
                 option.querySelector('label').textContent = stakingAccount;
-                option.querySelector('input').addEventListener('click', async () => {
-                    const rewards = await getStakingRewardsForAccountAndPool(account, stakingAccount);
-
-                    const stakingRewardRowTemplate = this.shadowRoot.querySelector('#stakingrewardrowtemplate');
-                    let totalEarnings = 0;
-
-                    while (this.stakingRewardsTable.lastElementChild) {
-                        this.stakingRewardsTable.removeChild(this.stakingRewardsTable.lastElementChild);
-                    }
-
-                    for (let n = 0; n < rewards.length; n++) {
-                        const stakingRewardRow = stakingRewardRowTemplate.cloneNode(true).content;
-                        const rewardData = rewards[n];
-
-                        const transactionDateString = rewardData.timestamp.substring(0, 'yyyy-MM-dd'.length);
-                        const conversionRate = convertToCurrency == 'near' ? 1 : await getEODPrice(convertToCurrency, transactionDateString);
-                        const convertedEarnings = conversionRate * (rewardData.earnings) / 1e+24;
-                        totalEarnings += convertedEarnings;
-                        const convertedDeposit = conversionRate * (rewardData.deposit) / 1e+24;
-                        const convertedWithdrawal = conversionRate * (rewardData.withdrawal) / 1e+24;
-
-                        stakingRewardRow.querySelector('.stakingrewardrow_datetime').textContent = transactionDateString;
-
-                        stakingRewardRow.querySelector('.stakingrewardrow_balance').textContent = (conversionRate *
-                            (rewardData.balance / 1e+24)
-                        ).toFixed(numDecimals);
-                        stakingRewardRow.querySelector('.stakingrewardrow_earnings').textContent = convertedEarnings.toFixed(numDecimals);
-                        stakingRewardRow.querySelector('.stakingrewardrow_deposit').textContent = convertedDeposit.toFixed(numDecimals);
-                        stakingRewardRow.querySelector('.stakingrewardrow_withdrawal').textContent = convertedWithdrawal.toFixed(numDecimals);
-                        this.stakingRewardsTable.appendChild(stakingRewardRow);
-                    }
-                    this.shadowRoot.querySelector('#totalEarnings').textContent = totalEarnings.toFixed(numDecimals);
-                    // The table only has rows to scroll from here on.
-                    this._sizeTableViewport();
+                option.querySelector('input').addEventListener('click', () => {
+                    this.stakingPool = stakingAccount;
+                    this.showRewards();
                 });
                 stakingPoolSelect.appendChild(option);
             });
+        }
 
+        /** The chosen pool's rewards, in NEAR or the home currency. */
+        async showRewards() {
+            // Only the latest call may write: prices can take a while to arrive.
+            const run = this._run = {};
+            const total = this.shadowRoot.querySelector('#totalEarnings');
+            this.stakingRewardsTable.replaceChildren();
+            total.textContent = '';
+            if (!this.stakingPool) return;
+
+            const currency = this.showCurrency.checked ? this.homeCurrency : undefined;
+            const rewards = await getStakingRewardsForAccountAndPool(this.accountSelect.value, this.stakingPool);
+            const template = this.shadowRoot.querySelector('#stakingrewardrowtemplate');
+            let totalEarnings = 0;
+            for (const reward of rewards) {
+                const date = reward.timestamp.substring(0, 'yyyy-MM-dd'.length);
+                const rate = currency ? await getEODPrice(currency, date) : 1;
+                if (run !== this._run) return;
+                const row = template.cloneNode(true).content;
+                row.querySelector('.stakingrewardrow_datetime').textContent = date;
+                for (const field of ['balance', 'earnings', 'deposit', 'withdrawal']) {
+                    row.querySelector(`.stakingrewardrow_${field}`).textContent = (rate * reward[field] / 1e+24).toFixed(NUM_DECIMALS);
+                }
+                totalEarnings += rate * reward.earnings / 1e+24;
+                this.stakingRewardsTable.appendChild(row);
+            }
+            if (run !== this._run) return;
+            total.textContent = totalEarnings.toFixed(NUM_DECIMALS);
+            // The table only has rows to scroll from here on.
             this._sizeTableViewport();
         }
     });

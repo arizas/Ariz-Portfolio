@@ -149,7 +149,7 @@ describe('what it will not add up quietly', () => {
     it('asks for a currency instead of adding units of different tokens', async () => {
         const { body, result } = await render({ contributions: [contribution({ deposit: 1000 })] },
             { convertToCurrency: '' });
-        expect(body.innerText).to.include('Pick a currency');
+        expect(body.innerText).to.include('Choose your home currency');
         expect(result.totalDeposit).to.equal(0);
     });
 

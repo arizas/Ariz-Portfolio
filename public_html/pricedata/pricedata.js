@@ -115,8 +115,15 @@ function rememberedRateTokens() {
     }
 }
 
+// A report asks once per day of the year. When the gateway itself fails, that
+// is one failing request, or one timeout, per row, so it gets a pause first. A
+// missing signature costs no request and may be given any moment: no pause.
+const RATE_TOKENS_RETRY_MILLIS = 60000;
+let rateTokensRetryAt = 0;
+
 async function getRateTokens() {
     if (rateTokensPromise) return rateTokensPromise;
+    if (Date.now() < rateTokensRetryAt) return rememberedRateTokens();
     // Never a wallet prompt from here — a price lookup must not be the thing
     // that pops the signer, which is why history fetches are non-interactive
     // too. But a failure is not kept: the next lookup asks again, and meanwhile
@@ -130,14 +137,16 @@ async function getRateTokens() {
             try { localStorage.setItem(RATE_TOKENS_STORAGE_KEY, JSON.stringify([...set])); } catch { /* storage unavailable */ }
             return set;
         })
-        .catch(() => {
+        .catch((e) => {
             rateTokensPromise = undefined;
+            if (e?.name !== 'SignatureRequiredError') rateTokensRetryAt = Date.now() + RATE_TOKENS_RETRY_MILLIS;
             return rememberedRateTokens();
         });
     return rateTokensPromise;
 }
 
 export function __setRateTokensForTests(list) {
+    rateTokensRetryAt = 0;
     rateTokensPromise = list ? Promise.resolve(new Set(list.map(t => String(t).toLowerCase()))) : undefined;
 }
 
@@ -241,6 +250,7 @@ export function priceServiceStatus() {
 /** Try the gateway again — after a sync, or when the user asks for a refresh. */
 export function resetPriceService() {
     rateTokensPromise = undefined;
+    rateTokensRetryAt = 0;
     priceServiceDown = null;
 }
 

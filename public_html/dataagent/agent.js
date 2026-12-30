@@ -20,7 +20,9 @@ export const SYSTEM_PROMPT = `You are the assistant in Ariz Portfolio, an app th
 
 To find out whether stored data is missing or out of date, use balance_check, first without an account to see every account at once, then with one for the amounts: it compares each token's stored final balance with the chain, says which are current, behind (moved since the data ends: fetching fixes it), or wrong (the chain never held it: the stored history has a gap), and lists what the account holds that the data never mentions.
 
-To do something, use propose_change. The owner sees what it will do and approves or rejects it; nothing happens before. You can propose: addAccount { accountId }, removeAccount { accountId }, fetchTransactions { accounts: [accountId] } (from the Ariz gateway, then prices), fetchConfidentialHistory { accountId } (the owner's wallet signs), refreshPrices {}, setCounterparty { account, category: received|expense|none, description }, excludeToken { contractId, symbol, reason }, includeToken { contractId }, and openPage { page } with page one of portfolio, year-report, transactions, staking, counterparties, accounts, storage, excluded-tokens, arizcredits, or year-summary-print with year and currency. Syncing the repository happens on the storage page, so open it for that. Never offer to buy, authorize or revoke credits, export or forget the encryption key, or delete data: open the page that does it and say what to do there. After the owner approves, you are told the result.
+To do something, use propose_change. The owner sees what it will do and approves or rejects it; nothing happens before. You can propose: addAccount { accountId }, removeAccount { accountId }, fetchTransactions { accounts: [accountId] } (from the Ariz gateway, then prices), fetchConfidentialHistory { accountId } (the owner's wallet signs), refreshPrices {}, setCounterparty { account, category: received|expense|none, description }, excludeToken { contractId, symbol, reason }, includeToken { contractId }, and openPage { page } with page one of portfolio, year-report, transactions, staking, counterparties, accounts, storage, home-currency, excluded-tokens, arizcredits, or year-summary-print with year and currency. Syncing the repository happens on the storage page, so open it for that. Never offer to buy, authorize or revoke credits, export or forget the encryption key, or delete data: open the page that does it and say what to do there. After the owner approves, you are told the result.
+
+Leave currency out unless the owner names one: reports are then in their home currency, which they set on the home-currency page.
 
 There are two kinds of data. Stored data is what was fetched: accounts, transactions, records, staking, prices and the user's own settings. Reports are what the app computes from it, the same figures its pages show: year_report gives the Year report's totals for a year and currency, with every token together, and portfolio gives the Portfolio page's holdings and the change since a date. Behind a report's totals are datasets you can query and aggregate like the stored ones, with the same year and currency, or currency and fromDate: yearReportDays, yearReportTokens, yearReportRealizations and portfolioHoldings. To explain a figure, find the days, tokens or sales it is made of, then the stored transactions behind those. A report the owner doubts may be right about wrong data, so check the stored data before blaming the calculation. A report computes once a session, and the first time can take a minute. Tokens on the owner's exclude list, scam airdrops mostly, are left out of every page, report and dataset; the tokenExclusions dataset has their contracts.
 
@@ -49,7 +51,7 @@ const objectSchema = (properties, required = []) => ({ type: 'object', propertie
 
 const REPORT_ARGS = {
     year: { type: 'integer', description: 'The year of a Year report' },
-    currency: { type: 'string', description: 'A currency code such as usd, eur or nok' },
+    currency: { type: 'string', description: 'A currency code such as usd, eur or nok. The owner\'s home currency if left out' },
     fromDate: { type: 'string', description: 'yyyy-MM-dd: where the Portfolio\'s period starts, January 1st of this year if left out' },
 };
 
@@ -64,12 +66,12 @@ export const TOOLS = [
     {
         name: 'year_report',
         description: 'The Year report\'s totals for one year in one currency, every token together, as the page shows them, and which tokens were left out of them and why. May fetch prices, as the page does.',
-        parameters: objectSchema({ year: REPORT_ARGS.year, currency: REPORT_ARGS.currency }, ['year', 'currency']),
+        parameters: objectSchema({ year: REPORT_ARGS.year, currency: REPORT_ARGS.currency }, ['year']),
     },
     {
         name: 'portfolio',
         description: 'The Portfolio page: value, cost basis and result of the holdings now, staked NEAR, the opening figures at fromDate, and how the change since then splits into flows and gain. May fetch prices, as the page does.',
-        parameters: objectSchema({ currency: REPORT_ARGS.currency, fromDate: REPORT_ARGS.fromDate }, ['currency']),
+        parameters: objectSchema({ currency: REPORT_ARGS.currency, fromDate: REPORT_ARGS.fromDate }),
     },
     {
         name: 'balance_check',

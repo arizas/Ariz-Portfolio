@@ -18,7 +18,7 @@
 import {
     accountsconfigfile, depositaccountsfile, getAccounts, setAccounts, getConfidentialIntentsHistory,
     getDepositAccounts, getExpenseAccounts, getHistoricalPriceData, getReceivedAccounts,
-    getAllFungibleTokenEntries, getExcludedTokenIds, getStakingRewardsForAccountAndPool, getStoredFungibleTokenTransactions, getStoredRecordsForAccount,
+    getAllFungibleTokenEntries, getExcludedTokenIds, getHomeCurrency, getStakingRewardsForAccountAndPool, getStoredFungibleTokenTransactions, getStoredRecordsForAccount,
     getStoredStakingPools, getTokenExclusions, getTransactionsForAccount, listStoredPriceHistories,
     setExpenseAccounts, setNearCopyChoice, setReceivedAccounts,
 } from '../storage/domainobjectstore.js';
@@ -183,7 +183,16 @@ async function withoutExcluded(dataset, loading) {
 }
 
 const REPORT_PARAMS = { year: yearReportParams, portfolio: portfolioParams, balances: balanceCheckParams };
-const NEEDS = { year: ['year', 'currency'], portfolio: ['currency', 'fromDate'], balances: ['account'] };
+// currency is not needed: left out, it is the owner's home currency.
+const NEEDS = { year: ['year'], portfolio: ['fromDate'], balances: ['account'] };
+
+/** The arguments with the owner's home currency where a currency was left out. */
+async function withCurrency(args = {}) {
+    if (args.currency) return args;
+    const currency = await getHomeCurrency();
+    if (!currency) throw new Error('no currency given, and the owner has not set a home currency: ask which one to use');
+    return { ...args, currency };
+}
 
 const getPath = (row, path) => path.split('.').reduce((value, key) => value?.[key], row);
 
@@ -444,7 +453,7 @@ const CHANGES = {
 // Pages the assistant may open for the user, in a new tab so the conversation
 // stays. Storage is here rather than a sync action: syncing is the Storage
 // page's own guided flow, with its key unlock and signatures.
-const PAGES = ['portfolio', 'year-report', 'transactions', 'staking', 'counterparties', 'accounts', 'storage', 'excluded-tokens', 'arizcredits'];
+const PAGES = ['portfolio', 'year-report', 'transactions', 'staking', 'counterparties', 'accounts', 'storage', 'home-currency', 'excluded-tokens', 'arizcredits'];
 
 function pagePath({ page, year, currency } = {}) {
     if (page === 'year-summary-print') {
@@ -494,6 +503,9 @@ export function createDataSession({
         return dataset.perAccount ? { account: args.account } : {};
     }
 
+    const withReportCurrency = async (args) =>
+        (['year', 'portfolio'].includes(datasetFor(args).report) ? withCurrency(args) : args);
+
     // A dataset is parsed once a session, so paging through it is not a parse per page.
     function rowsOf(args) {
         const dataset = datasetFor(args);
@@ -508,8 +520,9 @@ export function createDataSession({
         return loaded.get(key);
     }
 
-    async function matching(args) {
-        const dataset = datasetFor(args);
+    async function matching(given) {
+        const dataset = datasetFor(given);
+        const args = await withReportCurrency(given);
         const key = JSON.stringify([args.dataset, scopeOf(args), args.token, args.from, args.to, args.where]);
         if (lastFilter?.key !== key) {
             const rows = await rowsOf(args);
@@ -526,10 +539,10 @@ export function createDataSession({
          * The Year report's totals for a year and currency, every token together,
          * and what was left out of them and why. The same figures as the page.
          */
-        yearReport: async (args = {}) => (await reports.year(args)).summary,
+        yearReport: async (args = {}) => (await reports.year(await withCurrency(args))).summary,
 
         /** The Portfolio page's figures: holdings now, and the change since fromDate. */
-        portfolio: async (args = {}) => (await reports.portfolio(args)).summary,
+        portfolio: async (args = {}) => (await reports.portfolio(await withCurrency(args))).summary,
 
         /**
          * Whether an account's stored history ends where the chain is: per token,
@@ -540,7 +553,7 @@ export function createDataSession({
         /** The shape of a dataset, whatever its size. */
         describe: async (args = {}) => {
             const dataset = datasetFor(args);
-            const rows = await rowsOf(args);
+            const rows = await rowsOf(await withReportCurrency(args));
             const times = rows.map(timeOf).filter((time) => time !== null);
             const tokens = new Map();
             for (const row of rows) {
@@ -683,8 +696,9 @@ export function createDataSession({
         checkData: () => checkStoreFiles(),
 
         /** Validate a change and queue it for the user. Nothing is written. */
-        proposeChange: async ({ op, args = {} } = {}) => {
+        proposeChange: async ({ op, args: given = {} } = {}) => {
             if (!Object.hasOwn(CHANGES, op ?? '')) throw new Error(`unknown change ${op} (one of ${Object.keys(CHANGES).join(', ')})`);
+            const args = op === 'openPage' && given.page === 'year-summary-print' ? await withCurrency(given) : given;
             const found = (await CHANGES[op].check(args, context)) ?? {};
             const id = nextChangeId++;
             pending.set(id, { id, op, args, summary: CHANGES[op].describe(args, found) });

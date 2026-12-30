@@ -91,21 +91,6 @@ test('Year summary all tokens shows correct balances', async ({ page }) => {
     await page.locator('#yearselect').selectOption('2025');
     await page.waitForTimeout(500);
 
-    // Select NOK currency (use uppercase)
-    const currencySelect = page.locator('#currencyselect');
-    const currencyOptions = await currencySelect.locator('option').allTextContents();
-    console.log('Available currencies:', currencyOptions);
-
-    // Find NOK option (case insensitive)
-    const nokOption = currencyOptions.find(opt => opt.toLowerCase() === 'nok');
-    if (nokOption) {
-        await currencySelect.selectOption(nokOption);
-    } else {
-        // Skip currency selection if NOK not available
-        console.log('NOK currency not available, skipping currency selection');
-    }
-    await page.waitForTimeout(500);
-
     // Get list of tokens in dropdown (with their values)
     const tokenOptions = await tokenSelect.locator('option').allTextContents();
     const tokenValues = await tokenSelect.locator('option').evaluateAll(opts => opts.map(o => o.value));

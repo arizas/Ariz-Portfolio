@@ -21,9 +21,14 @@ export function getAmountFormatter() {
 }
 
 export function getNumberFormatter(currency) {
-    const format = currency ? Intl.NumberFormat(browserLocale(), { style: 'currency', currency: currency }).format :
-        Intl.NumberFormat(browserLocale()).format;
-    return (number) => number !== null && number !== undefined && !isNaN(number) ? format(number) : '';;
+    let format;
+    try {
+        format = Intl.NumberFormat(browserLocale(), currency ? { style: 'currency', currency } : {}).format;
+    } catch { // SATS, BITS and LINK are priced, but not codes Intl accepts
+        const amount = getAmountFormatter();
+        format = (number) => `${amount(number)} ${currency.toUpperCase()}`;
+    }
+    return (number) => number !== null && number !== undefined && !isNaN(number) ? format(number) : '';
 }
 
 export function hideProfitLossIfNoConvertToCurrency(convertToCurrency, shadowRoot) {
@@ -206,6 +211,10 @@ export async function renderPeriodReportTable({ shadowRoot, token, periodStartDa
         if (convertToCurrency) {
             shadowRoot.querySelector('#totalprofit').innerText = formatNumber(totalProfit);
             shadowRoot.querySelector('#totalloss').innerText = formatNumber(totalLoss);
+        } else {
+            // Not left over from the same report shown in a currency.
+            shadowRoot.querySelector('#totalprofit').innerText = '';
+            shadowRoot.querySelector('#totalloss').innerText = '';
         }
     }
 
@@ -256,7 +265,7 @@ export async function renderAllTokensPeriodTable({
     // is nothing the tokens can be added in.
     if (!convertToCurrency) {
         yearReportTable.appendChild(messageRow(
-            'Pick a currency to see every token together — token amounts cannot be added across tokens.'));
+            'Choose your home currency to see every token together — token amounts cannot be added across tokens.'));
         return empty;
     }
 
