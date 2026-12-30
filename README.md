@@ -92,6 +92,14 @@ The server side (history export, prices, sync) is provided by the Ariz gateway a
 
 This is a web application built on ECMAScript Modules, with no framework like React or Angular. It is meant to show what you can do with the HTML and JavaScript that is built into today's web browsers, without heavy frameworks or polyfills. Components are Web Components (Custom Elements), and the HTML markup is kept separate from the code (the part of Angular I always liked best). It is not as sophisticated as Angular, but it is fast enough and easy to follow, because it only uses standard browser technology.
 
+## The Ariz gateway
+
+Requests to the chain and to other paid or rate-limited services belong behind the [Ariz gateway](https://github.com/arizas/ariz-gateway), which has the API keys. Called straight from the browser, such a service gives only its anonymous rate limit. The gateway is an API of the specific functions the app needs, not a raw RPC proxy: when the app needs something new, add an endpoint for it there. Its README lists [what it serves](https://github.com/arizas/ariz-gateway#what-it-serves) and the [rules for new endpoints](https://github.com/arizas/ariz-gateway#api-design-functions-the-app-needs-not-a-proxy).
+
+The exception is what the gateway should not see: confidential history goes straight from the browser to 1Click, with only the partner key and the salt coming from the gateway.
+
+Some code still calls FastNear directly through [near/rpc.js](public_html/near/rpc.js): token metadata, the ARIZ credits page's reads, and the older staking and account lookups in `near/stakingpool.js` and `near/account.js`. These should move to gateway endpoints; don't add new callers.
+
 ## Storage
 
 Your data does not live on a server. It is stored in your browser (OPFS), in a git repository provided by [wasm-git](https://github.com/petersalomonsen/wasm-git). The app keeps working offline, and you get git's synchronization (fetch, merge, push) and the full history of your changes.

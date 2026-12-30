@@ -1,5 +1,4 @@
 import { __setTestWallet, __setTestOtherAccountWallet, arizgatewayhost } from '../arizgateway/arizgatewayaccess.js';
-import { rpcUrl } from './rpc.js';
 
 // Shared test doubles for the intentshistory specs (not a spec file itself —
 // wtr only runs *.spec.js). Response shapes are taken from real 1Click API
@@ -96,7 +95,7 @@ function decodeCursor(cursor) {
 
 /**
  * In-memory mock of the whole backend surface the module touches: the gateway
- * config endpoint, the NEAR RPC current_salt view, and the 1Click auth +
+ * config and salt endpoints, and the 1Click auth +
  * history endpoints (cursor pagination per filter, optional 500s).
  */
 export function mockIntentsBackend() {
@@ -108,6 +107,7 @@ export function mockIntentsBackend() {
             apiKey: 'test-oneclick-key',
         },
         salt: 'aabbccdd',
+        saltStatus: 200,
         // The account's whole history feed, in any order — the mock serves it
         // the way the real host does (newest-first, cursor-paged). Filters are
         // NOT applied, because the live host ignores them.
@@ -137,13 +137,10 @@ export function mockIntentsBackend() {
             return json(200, state.config);
         }
 
-        if (u === rpcUrl) {
-            const body = JSON.parse(init.body);
-            if (body.params?.method_name === 'current_salt') {
-                const bytes = Array.from(new TextEncoder().encode(JSON.stringify(state.salt)));
-                return json(200, { jsonrpc: '2.0', id: body.id, result: { result: bytes } });
-            }
-            return json(200, { error: { message: `unexpected view ${body.params?.method_name}` } });
+        if (u === `${arizgatewayhost}/api/intents/salt`) {
+            if (!init.headers?.authorization?.startsWith('Bearer ')) return json(401, { error: 'no token' });
+            if (state.saltStatus !== 200) return json(state.saltStatus, { error: 'fastnear' });
+            return json(200, { salt: state.salt });
         }
 
         if (u.startsWith(ONECLICK_HISTORY_TEST_URL)) {
