@@ -1,5 +1,4 @@
-import { arizgatewayhost, getAccessToken, signMessageAsAccount } from '../arizgateway/arizgatewayaccess.js';
-import { callViewFunction } from './rpc.js';
+import { arizgatewayhost, fetchFromArizGateway, getAccessToken, signMessageAsAccount } from '../arizgateway/arizgatewayaccess.js';
 import { normalizeIntentsAssetId } from './intents-tokens.js';
 import { historyItemKey } from './confidentialledger.js';
 
@@ -94,8 +93,19 @@ export function serializeNep413Payload({ message, nonce, recipient }) {
 }
 
 async function fetchIntentsSalt() {
-    // current_salt returns a JSON string of 8 hex chars -> 4 salt bytes.
-    const hex = await callViewFunction(INTENTS_CONTRACT_ID, 'current_salt', {});
+    // intents.near's current_salt, 8 hex chars -> 4 salt bytes. Through the
+    // gateway: asked straight from the browser, FastNear's rate limit for
+    // requests without a key could stop the whole fetch before it began.
+    // Paid for in ARIZ by the signed-in account.
+    let hex;
+    try {
+        hex = (await fetchFromArizGateway('/api/intents/salt', { showProgress: false })).salt;
+    } catch (e) {
+        if (/^402 /.test(e.message)) {
+            throw new Error('Confidential history is paid for in ARIZ: authorise the gateway on the ARIZ credits page, with an account that holds ARIZ', { cause: e });
+        }
+        throw e;
+    }
     const salt = hexToBytes(String(hex));
     if (salt.length !== 4) throw new Error(`unexpected intents salt: ${hex}`);
     return salt;

@@ -233,6 +233,31 @@ describe('intentshistory (1Click confidential history)', () => {
         expect(Number(deadlineNs / 1_000_000n)).to.equal(new Date(message.deadline).getTime());
     });
 
+    it('asks for no signature when the gateway cannot give the salt', async () => {
+        backend.saltStatus = 502;
+        let error;
+        try {
+            await openConfidentialSession('alice.near');
+        } catch (e) {
+            error = e;
+        }
+        expect(error?.message).to.contain('502');
+        expect(wallet.signatureCount).to.equal(0);
+        expect(backend.authenticateCalls).to.equal(0);
+    });
+
+    it('says where to pay when the signed-in account cannot', async () => {
+        backend.saltStatus = 402;
+        let error;
+        try {
+            await openConfidentialSession('alice.near');
+        } catch (e) {
+            error = e;
+        }
+        expect(error?.message).to.contain('ARIZ credits page');
+        expect(wallet.signatureCount).to.equal(0);
+    });
+
     it('retries history requests on server 500s', async () => {
         seedTypicalPages();
         backend.failBeforeSuccess = 2;
