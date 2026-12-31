@@ -77,7 +77,8 @@ const SAME_ASSET = new Map([
 ]);
 
 const CONFIDENTIAL = 'confidential:';
-// What the native side of a shield may pay on top of the amount credited:
+// What the native side of a shield, or of a move to or from intents, may pay on
+// top of the amount credited:
 // gas for one transfer, with room to spare (0.0071 and 0.0008 NEAR seen).
 const SHIELD_GAS_ALLOWANCE = 0.01;
 // How far apart the two sides of a shield may land (14 and 16 s seen; the
@@ -268,6 +269,45 @@ export function separatePortfolioTransfers(movements = [], {
             });
             break;
         }
+    }
+
+    // 1b. NEAR carried between the account and intents, where the account paid
+    //     gas: 500.0022 NEAR leaves and 500 wNEAR arrives a second later; the other
+    //     way, 2.0005 wNEAR leaves and 2 NEAR arrives. The rule above asks for
+    //     the same units and only a move large enough to drown the gas passes it,
+    //     so one move read as money taken out and as money added.
+    //
+    //     As for a shield: what arrives may not exceed what left, may fall short
+    //     only by gas, and must land within minutes. The account's side must not
+    //     name anybody outside the portfolio, or NEAR paid to a person could be
+    //     cancelled against a deposit of the same size.
+    for (const own of movable) {
+        if (taken.has(own) || bucketOf(own.token) !== 'native' || baseAsset(own.token) !== 'near') continue;
+        if (!(own.counterparties ?? []).every(p => venues.has(p))) continue;
+        let best = null;
+        for (const other of movable) {
+            if (taken.has(other) || other.kind === own.kind) continue;
+            if (bucketOf(other.token) !== 'intents' || baseAsset(other.token) !== 'near') continue;
+            const [sent, got] = own.kind === 'withdrawal' ? [own, other] : [other, own];
+            const gas = sent.units - got.units;
+            if (!(got.units > SHIELD_GAS_ALLOWANCE && gas >= 0 && gas <= SHIELD_GAS_ALLOWANCE)) continue;
+            const apart = secondsApart(own.at, other.at);
+            if (apart == null || apart > SHIELD_WINDOW_SECONDS) continue;
+            if (!best || apart < best.apart) best = { sent, got, apart };
+        }
+        if (!best) continue;
+        taken.add(best.sent); taken.add(best.got);
+        internal.push({
+            reason: 'bucket-transfer',
+            date: best.sent.date,
+            asset: 'near',
+            symbol: best.sent.symbol ?? best.got.symbol,
+            units: best.sent.units,
+            from: bucketOf(best.sent.token),
+            to: bucketOf(best.got.token),
+            secondsApart: best.apart,
+            movements: [best.sent, best.got],
+        });
     }
 
     // 2. A trade settled as two transactions. NEAR Intents books the asset going

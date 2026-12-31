@@ -76,13 +76,39 @@ export default /*html*/ `
         margin-bottom: 0.6rem;
         background: #fff;
     }
-    .holding-card.excluded { opacity: 0.7; background: #f8f9fa; }
     .holding-head { display: flex; align-items: baseline; gap: 0.5rem; flex-wrap: wrap; }
     .holding-symbol { font-weight: 600; font-size: 1.05rem; }
     .holding-amount { color: #6c757d; font-size: 0.9rem; }
     .holding-values { text-align: right; overflow-wrap: normal; }
     .holding-value { font-weight: 600; font-size: 1.05rem; }
     .holding-pl { font-size: 0.9rem; }
+
+    .since { display: block; font-size: 0.8rem; }
+    /* The places one asset is kept in, under its total. */
+    .holding-lines { grid-column: 1 / -1; margin-top: 0.35rem; }
+    .holding-line {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) auto;
+        gap: 0.25rem 1rem;
+        align-items: center;
+        padding: 0.55rem 0 0.55rem 0.9rem;
+        border-top: 1px solid #e9ecef;
+    }
+    .holding-line .holding-symbol, .holding-line .holding-value { font-size: 0.95rem; font-weight: 500; }
+    .small-holdings > summary {
+        display: flex;
+        justify-content: space-between;
+        gap: 1rem;
+        cursor: pointer;
+        border: 1px solid #e9ecef;
+        border-radius: 0.6rem;
+        padding: 0.7rem 1.1rem;
+        margin-bottom: 0.6rem;
+        background: #fff;
+        font-weight: 600;
+    }
+    .small-holdings > summary > span:first-child::before { content: '▸ '; color: #6c757d; }
+    .small-holdings[open] > summary > span:first-child::before { content: '▾ '; }
 
     .alloc-bar {
         grid-column: 1 / -1;
@@ -240,13 +266,17 @@ export default /*html*/ `
     <div id="holdings-section" hidden>
         <div class="section-label">Holdings</div>
         <div id="holdings"></div>
-        <div id="excluded-note" class="portfolio-note" hidden></div>
+    </div>
+
+    <div id="realized-section" hidden>
+        <div class="section-label">Realized by token</div>
+        <div id="realized" class="card-surface"></div>
     </div>
 
     <div class="portfolio-note">
         Balances are derived from the transaction history (FIFO). Realized gain/loss is net of gas, fees
-        and slippage — every swap counts as a disposal. Staked NEAR is shown separately and added to the
-        total. Figures should be verified manually before use.
+        and slippage — every swap counts as a disposal. Staked NEAR is listed
+        with the rest of your NEAR and is part of the total. Figures should be verified manually before use.
     </div>
 </div>
 `;

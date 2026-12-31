@@ -123,14 +123,6 @@ describe('which holdings the flow decomposition reads', () => {
         expect(takesPartInFlows(holding, { movementCount: 0, fromDate: '2026-01-01' })).to.equal(false);
     });
 
-    // A liquid-staking token is excluded from the portfolio total, so its value
-    // is in neither the opening figure nor the closing one. Counting what moved
-    // in and out of it as a flow would read as money leaving for nowhere.
-    it('leaves out an excluded holding even when it moved', () => {
-        const holding = { excluded: true, dailyBalances: { '2026-03-01': day(1e24) } };
-        expect(takesPartInFlows(holding, { movementCount: 5, fromDate: '2026-01-01' })).to.equal(false);
-    });
-
     it('survives a holding with no daily balances at all', () => {
         expect(takesPartInFlows({}, { movementCount: 0 })).to.equal(false);
         expect(takesPartInFlows({}, {})).to.equal(false);

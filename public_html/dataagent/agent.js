@@ -70,7 +70,7 @@ export const TOOLS = [
     },
     {
         name: 'portfolio',
-        description: 'The Portfolio page: value, cost basis and result of the holdings now, staked NEAR, the opening figures at fromDate, and how the change since then splits into flows and gain. May fetch prices, as the page does.',
+        description: 'The Portfolio page: value, cost basis and result of the holdings on the last day with prices (valuationDate, matching that day in the year report), staked NEAR, the opening figures at fromDate, and how the change since then splits into flows and gain. May fetch prices, as the page does.',
         parameters: objectSchema({ currency: REPORT_ARGS.currency, fromDate: REPORT_ARGS.fromDate }),
     },
     {

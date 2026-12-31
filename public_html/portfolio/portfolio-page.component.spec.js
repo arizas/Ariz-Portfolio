@@ -329,42 +329,85 @@ describe('the same figure is called the same thing', () => {
     });
 });
 
-// "Now" was the page's word for prices it did not date, and a page left open,
-// or served from the session cache, is well past now.
-describe('when the prices are from', () => {
+// "Now" was the page's word for figures it did not date.
+describe('which day the figures are from', () => {
     const portfolio = {
-        currency: 'nok', fromDate: '2026-01-01',
-        totalValue: 1000, ibValue: 800, stakedAmount: 0,
-        totalRealized: 0, totalUnrealized: 200, totalResult: 200, totalUnrealizedPct: 25,
+        currency: 'nok', fromDate: '2026-01-01', valuationDate: '2026-12-30',
+        totalValue: 1000, totalWithStaked: 1000, ibValue: 800, ibWithStaked: 950, stakedAmount: 0,
+        totalRealized: 0, totalUnrealized: 200, unrealizedChange: 150, totalResult: 150, totalUnrealizedPct: 25,
         holdings: [],
     };
-    const asOf = new Date(2026, 9, 18, 14, 32).getTime();
 
-    it('dates the total and the balance by when the prices were set', () => {
+    it('dates the total and the balance by the day they are valued on', () => {
         const el = document.createElement('portfolio-page');
-        el.render({ ...portfolio, pricesAsOf: asOf });
+        el.render(portfolio);
         const text = el.summaryEl.textContent.replace(/\s+/g, ' ');
-        expect(text).to.include('prices as of 18.10.2026 14:32');
-        expect(text).to.not.match(/\bNow\b/);
+        expect(text).to.include('Total value · 30.12.2026');
+        expect(text).to.include('daily prices of 30.12.2026');
+        expect(text).to.not.match(/\bnow\b/i);
     });
 
-    it('carries the time into where the money came from', async () => {
-        const el = makePage(base);
-        el.render({ ...portfolio, pricesAsOf: asOf });
-        await el.renderFlows();
-        expect(el.flowsEl.textContent).to.include('18.10.2026 14:32');
-    });
-
-    it('says now when it has no time for the prices', () => {
+    it('shows the change in unrealized as the period\'s, and names the rest', () => {
         const el = document.createElement('portfolio-page');
-        el.render({ ...portfolio, pricesAsOf: null });
-        expect(el.summaryEl.textContent).to.include('Total value now');
+        el.render(portfolio);
+        const card = el.summaryEl.querySelectorAll('.metric-card')[1];
+        expect(card.querySelector('.value').textContent.replace(/\D/g, '')).to.equal('15000');
+        expect(card.querySelector('.cap').textContent).to.match(/200.00 NOK since purchase/);
+    });
+
+    it('opens with what was staked then, also when nothing is staked now', () => {
+        const el = document.createElement('portfolio-page');
+        el.render(portfolio);
+        const opening = el.summaryEl.querySelector('.balance-card .bal-value').textContent;
+        expect(opening.replace(/\D/g, '')).to.equal('95000');
+    });
+
+    it('carries the day into where the money came from', async () => {
+        const el = makePage(base);
+        el.render(portfolio);
+        await el.renderFlows();
+        expect(el.flowsEl.textContent).to.include('30.12.2026');
+    });
+});
+
+describe('what is shown as staked', () => {
+    const digits = (el) => el.textContent.replace(/[^\d+]/g, '');
+    const portfolio = (over) => ({
+        currency: 'nok', fromDate: '2026-01-01', valuationDate: '2026-12-30', holdings: [],
+        totalValue: 1000, totalCost: 0, totalUnrealized: 0, unrealizedChange: 0, totalUnrealizedPct: null, totalRealized: 0, totalResult: 0,
+        ibValue: 0, ibWithStaked: 0, totalWithStaked: 1000, stakedAmount: 0, stakedValue: 0, ...over,
+    });
+    const stnear = {
+        token: 'nep141:lst-pool.near', symbol: 'stNEAR', displaySymbol: 'stNEAR', amount: 38, price: 10.5, value: 400,
+        costBasis: 400, unrealized: 0, unrealizedPct: 0, realized: 0, ibAmount: 0, ibValue: 0, liquidStaking: true, stakedNear: 40,
+    };
+
+    it('splits a liquid-staking token out of the liquid part, on its own card only', () => {
+        const el = document.createElement('portfolio-page');
+        el.render(portfolio({ holdings: [stnear], liquidStakingValue: 400, liquidStakingNear: 40 }));
+        expect(digits(el.summaryEl.querySelector('.hero-sub'))).to.match(/^60000\+4000040/);
+        expect(el.holdingsEl.querySelectorAll('.holding-card').length).to.equal(1);
+        expect(el.holdingsEl.textContent).to.include('NEAR staked');
+    });
+
+    it('adds it to what is in a staking pool', () => {
+        const el = document.createElement('portfolio-page');
+        el.render(portfolio({ holdings: [stnear], liquidStakingValue: 400, liquidStakingNear: 40, stakedAmount: 10, stakedValue: 100, totalWithStaked: 1100 }));
+        expect(digits(el.summaryEl.querySelector('.hero-sub'))).to.match(/^60000\+5000050/);
+        expect(el.holdingsEl.querySelectorAll('.holding-card').length).to.equal(1);
+        expect(el.holdingsEl.querySelectorAll('.holding-line').length).to.equal(2);
+    });
+
+    it('says nothing about staking when nothing is staked', () => {
+        const el = document.createElement('portfolio-page');
+        el.render(portfolio({ liquidStakingValue: 0, liquidStakingNear: 0 }));
+        expect(el.summaryEl.querySelector('.hero-sub')).to.equal(null);
     });
 });
 
 describe('which holdings get a card', () => {
     const holding = over => ({
-        token: 'nep141:x.near', symbol: 'X', displaySymbol: 'X', excluded: false,
+        token: 'nep141:x.near', symbol: 'X', displaySymbol: 'X',
         amount: 1, price: 10, value: 10, costBasis: 5, unrealized: 5, unrealizedPct: 100,
         priceMissing: false, missingCostBasis: false, realized: 0,
         ibAmount: 0, ibCostBasis: 0, ibValue: 0, ...over,
@@ -372,10 +415,10 @@ describe('which holdings get a card', () => {
     const render = holdings => {
         const el = document.createElement('portfolio-page');
         el.render({
-            currency: 'nok', fromDate: '2026-01-01', holdings, pricesAsOf: null,
-            totalValue: 10, totalCost: 5, totalUnrealized: 5, totalUnrealizedPct: 100,
-            totalRealized: 4746.53, totalResult: 4751.53, excludedValue: 0,
-            ibValue: 0, stakedAmount: 0,
+            currency: 'nok', fromDate: '2026-01-01', valuationDate: '2026-12-30', holdings,
+            totalValue: 10, totalCost: 5, totalUnrealized: 5, unrealizedChange: 5, totalUnrealizedPct: 100,
+            totalRealized: 4746.53, totalResult: 4751.53,
+            ibValue: 0, ibWithStaked: 0, totalWithStaked: 10, stakedAmount: 0,
         });
         return el;
     };
@@ -396,9 +439,86 @@ describe('which holdings get a card', () => {
         expect(el.holdingsEl.textContent).to.include('nZHIPU');
         expect(el.holdingsEl.textContent).to.include('no price');
     });
+});
 
-    it('does not name a liquid-staking token no longer held as excluded', () => {
-        const el = render([holding({ displaySymbol: 'stNEAR', excluded: true, amount: 0, realized: 1 })]);
-        expect(el.excludedNoteEl.hidden).to.equal(true);
+describe('the holdings overview', () => {
+    const holding = over => ({
+        token: 'x.near', symbol: 'X', displaySymbol: 'X', amount: 1, price: 10, value: 10, costBasis: 10,
+        unrealized: 0, unrealizedPct: 0, priceMissing: false, missingCostBasis: false, realized: 0,
+        ibAmount: 0, ibCostBasis: 0, ibValue: 0, ...over,
+    });
+    const TLO = 'confidential:nep141:eth-0x0f38f1ce62776d4a0038bc6cac66877a5687383b.omft.near';
+    const holdings = [
+        holding({ token: 'nep141:lst-pool.near', symbol: 'stNEAR', displaySymbol: 'stNEAR ( NEAR Intents )', amount: 97, value: 5000, costBasis: 7000, unrealized: -2000, liquidStaking: true, stakedNear: 100 }),
+        holding({ token: TLO, symbol: 'TLO', displaySymbol: 'TLO ( Confidential )', amount: 300, value: 3000, costBasis: 2900, unrealized: 100 }),
+        holding({ token: 'confidential:nep141:wrap.near', symbol: 'wNEAR', displaySymbol: 'wNEAR ( Confidential )', amount: 30, value: 1500, costBasis: 1000, unrealized: 500, realized: -40 }),
+        holding({ token: '', symbol: 'NEAR', displaySymbol: 'NEAR', amount: 10, value: 494, costBasis: 100, unrealized: 394, realized: 900, ibAmount: 5, ibValue: 60 }),
+        holding({ token: 'eth.near', symbol: 'ETH', displaySymbol: 'ETH', value: 4 }),
+        holding({ token: 'npro.near', symbol: 'NPRO', displaySymbol: 'NPRO', value: 2 }),
+        holding({ token: 'zec.near', symbol: 'ZEC', displaySymbol: 'ZEC', amount: 0, price: null, value: null, unrealized: null, costBasis: 0, realized: 140 }),
+    ];
+    const render = (list = holdings, over = {}) => {
+        const el = document.createElement('portfolio-page');
+        el.render({
+            currency: 'nok', fromDate: '2026-01-01', valuationDate: '2026-12-30', holdings: list,
+            totalValue: 10000, totalCost: 0, totalUnrealized: 0, unrealizedChange: 0, totalUnrealizedPct: null,
+            totalRealized: 1000, totalResult: 1000, ibValue: 0, ibWithStaked: 0, totalWithStaked: 10000, stakedAmount: 0, ...over,
+        });
+        return el;
+    };
+    const text = (node) => node.textContent.replace(/\s+/g, ' ');
+    const digits = (node) => node.textContent.replace(/[^\d-]/g, '');
+
+    it('puts one asset together from every place it is kept', () => {
+        const [near] = render().holdingsEl.querySelectorAll('.holding-card');
+        expect(near.querySelector('.holding-symbol').textContent).to.equal('NEAR');
+        expect(text(near.querySelector('.holding-amount'))).to.include('140 NEAR');
+        expect(digits(near.querySelector('.holding-value'))).to.equal('699400');
+        expect(digits(near.querySelector('.holding-cost'))).to.equal('810000');
+        expect(near.querySelectorAll('.holding-line').length).to.equal(3);
+    });
+
+    it('takes a staking pool with it', () => {
+        const el = render(holdings, { stakedAmount: 20, stakedValue: 1000, stakedCostBasis: 800, stakedUnrealized: 200, totalWithStaked: 11000 });
+        const [near] = el.holdingsEl.querySelectorAll('.holding-card');
+        expect(digits(near.querySelector('.holding-value'))).to.equal('799400');
+        expect(text(near.querySelector('.holding-amount'))).to.include('160 NEAR');
+    });
+
+    it('says what a gain is measured from, and what was paid', () => {
+        const tlo = render().holdingsEl.querySelectorAll('.holding-card')[1];
+        expect(text(tlo)).to.include('since purchase');
+        expect(digits(tlo.querySelector('.holding-cost'))).to.equal('290000');
+        expect(text(tlo)).to.include('Taler USDC');
+    });
+
+    it('draws the bar as the part of the portfolio, not of the largest holding', () => {
+        const el = render();
+        const widths = [...el.holdingsEl.querySelectorAll(':scope > .holding-card .alloc-bar > span')].map(s => s.style.width);
+        expect(widths).to.deep.equal(['69.9%', '30%']);
+        expect(text(el.holdingsEl)).to.include('69.9 % of total');
+    });
+
+    it('folds the small ones together, and only when there are several', () => {
+        const small = render().holdingsEl.querySelector('.small-holdings');
+        expect(text(small.querySelector('summary'))).to.include('Other (2)');
+        expect(digits(small.querySelector('summary'))).to.equal('2600');
+        expect(small.querySelectorAll('.holding-card').length).to.equal(2);
+        expect(render(holdings.slice(0, 5)).holdingsEl.querySelector('.small-holdings')).to.equal(null);
+    });
+
+    it('never folds away a holding without a price', () => {
+        const el = render([...holdings, holding({ displaySymbol: 'LOST', price: null, value: null, unrealized: null, priceMissing: true })]);
+        const own = [...el.holdingsEl.querySelectorAll(':scope > .holding-card')].map(text);
+        expect(own.some(t => t.includes('LOST') && t.includes('value unknown'))).to.equal(true);
+    });
+
+    it('lists the realized result apart, sold-out tokens too, adding up to the total', () => {
+        const el = render();
+        expect(text(el.holdingsEl)).to.not.include('Realized');
+        const rows = [...el.realizedEl.querySelectorAll('.flow-row')].map(r => [text(r.children[0]), Number(digits(r.children[1])) / 100]);
+        expect(rows.map(r => r[0]).slice(0, 3)).to.deep.equal(['NEAR', 'ZEC', 'wNEAR ( Confidential )']);
+        expect(rows.slice(0, -1).reduce((t, r) => t + r[1], 0)).to.be.closeTo(rows.at(-1)[1], 0.01);
+        expect(render([holding()]).realizedSection.hidden).to.equal(true);
     });
 });
