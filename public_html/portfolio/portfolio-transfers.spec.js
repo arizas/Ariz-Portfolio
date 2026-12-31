@@ -546,3 +546,53 @@ describe("sending NEAR to near.com's deposit address for your account", () => {
         expect(external.map(m => m.symbol)).to.deep.equal(['NEAR']);
     });
 });
+
+// One move, counted both as money taken out and as money added.
+describe('carrying NEAR between the account and intents, less gas', () => {
+    const at = (seconds) => String(1779710400000000000n + BigInt(Math.round(seconds * 1000)) * 1000000n);
+    const implicit = 'ab'.repeat(32);
+    const native = (over) => move({ date: '2026-05-25', token: '', symbol: 'NEAR', at: at(0), ...over });
+    const intents = (over) => move({ date: '2026-05-25', token: 'nep141:wrap.near', symbol: 'wNEAR', at: at(1), ...over });
+    const externals = (...legs) => separatePortfolioTransfers(legs).external.length;
+
+    it('is one move on the way in', () => {
+        const { internal, external } = separatePortfolioTransfers([
+            native({ kind: 'withdrawal', units: 500.0022213433654 }), intents({ units: 500 })]);
+        expect(external).to.have.lengthOf(0);
+        expect(internal).to.have.lengthOf(1);
+        expect(internal[0].from).to.equal('native');
+        expect(internal[0].to).to.equal('intents');
+    });
+
+    it('and on the way out, though intents names a deposit address', () => {
+        const { internal, external } = separatePortfolioTransfers([
+            intents({ kind: 'withdrawal', units: 2.0004489342, counterparties: [implicit] }),
+            native({ units: 2 })]);
+        expect(external).to.have.lengthOf(0);
+        expect(internal[0].from).to.equal('intents');
+        expect(internal[0].to).to.equal('native');
+    });
+
+    it('is not more arriving than left, or less by more than gas', () => {
+        expect(externals(native({ kind: 'withdrawal', units: 500 }), intents({ units: 500.005 }))).to.equal(2);
+        expect(externals(native({ kind: 'withdrawal', units: 500 }), intents({ units: 499.9 }))).to.equal(2);
+    });
+
+    it('is not a movement hours away', () => {
+        expect(externals(native({ kind: 'withdrawal', units: 500.0022 }), intents({ units: 500, at: at(7200) }))).to.equal(2);
+    });
+
+    it('is not NEAR sent to or received from somebody', () => {
+        expect(externals(native({ kind: 'withdrawal', units: 500.0022, counterparties: ['friend.near'] }), intents({ units: 500 }))).to.equal(2);
+        expect(externals(native({ units: 2, counterparties: ['friend.near'] }),
+            intents({ kind: 'withdrawal', units: 2.0004, counterparties: [implicit] }))).to.equal(2);
+    });
+
+    it('does not take two amounts smaller than gas for one another', () => {
+        expect(externals(native({ kind: 'withdrawal', units: 0.009 }), intents({ units: 0.001 }))).to.equal(2);
+    });
+
+    it('pairs each leg only once', () => {
+        expect(externals(native({ kind: 'withdrawal', units: 500.0022 }), intents({ units: 500 }), intents({ units: 500, at: at(2) }))).to.equal(1);
+    });
+});

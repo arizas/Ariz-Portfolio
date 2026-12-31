@@ -198,7 +198,6 @@ async function computePortfolio({ currency, fromDate }) {
     const holdings = portfolio.holdings.map((h) => ({
         token: h.token,
         symbol: symbolText(h.displaySymbol ?? h.symbol),
-        excluded: !!h.excluded,
         amount: h.amount,
         price: h.price,
         value: h.value,
@@ -210,10 +209,11 @@ async function computePortfolio({ currency, fromDate }) {
         amountAtFromDate: h.ibAmount,
         valueAtFromDate: h.ibValue,
         costBasisAtFromDate: h.ibCostBasis,
+        stakedNear: h.stakedNear,
     }));
     const { holdings: _, pricesUnavailable, ...figures } = portfolio;
     const summary = {
-        report: 'portfolio: liquid holdings now, staked NEAR apart, and the period since fromDate',
+        report: 'portfolio: tokens held on valuationDate at that day\'s daily prices (totalValue, of which liquidStakingValue is staked NEAR held as a token such as stNEAR), NEAR in staking pools apart (stakedValue), and the period since fromDate. totalResult is totalRealized plus unrealizedChange; totalUnrealized is since purchase, whenever that was. ib figures are the closing of the day before fromDate',
         ...plain(figures),
         pricesUnavailable: plain(pricesUnavailable ?? null),
         holdings: holdings.length,

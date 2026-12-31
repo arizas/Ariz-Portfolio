@@ -5,7 +5,11 @@
 //   IB (opening balance, at the "from" date)
 //   + realized gain/loss during the period (every disposal / swap is a realization)
 //   + change in unrealized value
-//   = UB (closing balance, now)
+//   = UB (closing balance, at the valuation date)
+//
+// The valuation date is the last completed day with prices, and the prices are
+// the year report's daily ones, so this page and that day's row in the year
+// report show the same value for the same holdings.
 //
 // How each number is derived from the FIFO:
 //   - UB holdings / cost basis / value : openPositions after the FULL history pass.
@@ -13,8 +17,12 @@
 //                                        "from" date to today.
 //   - IB holdings / cost basis         : openPositions after a FIFO pass TRUNCATED to
 //                                        days before the "from" date.
-//   - IB market value                  : IB holdings valued at the EOD price on the
-//                                        "from" date.
+//   - IB market value                  : IB holdings valued at the EOD price of the
+//                                        day before the "from" date, so an
+//                                        opening is the closing before it.
+//   - Result in period                 : realized + how much unrealized changed.
+//                                        What was gained or lost before the
+//                                        period is in the opening already.
 //
 // Two-level caching: the heavy full-history FIFO + price fetch runs once per
 // currency (baseCache). IB (which depends on the "from" date) is a CPU-only
@@ -27,13 +35,15 @@ import {
     getDecimalConversionValue
 } from '../yearreport/yearreportdata.js';
 import { resolveSymbol, resolveDisplaySymbol } from '../near/intents-tokens.js';
-import { getCurrentQuotes, priceKeyFor, getEODPrice, getEODPriceMap, PriceServiceUnavailableError } from '../pricedata/pricedata.js';
+import { getEODPrice, getEODPriceMap } from '../pricedata/pricedata.js';
 import { getReceivedAccounts } from '../storage/domainobjectstore.js';
 import { movementsForToken, receivedClassifier, mergedReceivedTypes } from './flow-extract.js';
 import { decomposeFlows } from './flow-decomposition.js';
 
-// Liquid-staking token symbols excluded from the portfolio total (treated as staking).
-export const EXCLUDED_STAKING_SYMBOLS = new Set(['STNEAR', 'LINEAR', 'NEARX', 'LST']);
+// Tokens that are staked NEAR: held and priced like any other token, and shown as
+// staked. That is only where they are shown; the total, the result and the flows
+// treat them as the holdings they are.
+const LIQUID_STAKING_SYMBOLS = new Set(['STNEAR', 'LINEAR', 'NEARX', 'LST']);
 
 const NEAR_TOKEN = ''; // native NEAR is represented by an empty token id in the year report
 export const DUST_THRESHOLD = 1e-9;
@@ -98,10 +108,43 @@ export function nearLiquidStakedRaw(dailyBalances, before) {
     return { liquidRaw, stakedRaw, totalRaw: liquidRaw + stakedRaw };
 }
 
+// How far back to look for a day every holding has a price for.
+const MAX_DAYS_BACK = 7;
+
+/**
+ * The day the portfolio is valued on: the newest completed (UTC) day on which
+ * every token held has a daily price. The gateway collects a day's price some
+ * time after the day is over, so the newest day can lack one; the whole
+ * portfolio then steps back together, since prices from different days cannot be
+ * checked against any row of the year report. A token with no price in the
+ * whole window does not hold the others back.
+ *
+ * @param {Array<{token: string, dailyBalances: object}>} series
+ * @param {(token: string, date: string) => Promise<number>} priceOn 0 when missing
+ * @param {string} today 'yyyy-MM-dd'
+ * @returns {Promise<{valuationDate: string, pricesUnavailable: boolean}>}
+ */
+export async function pickValuationDate(series, priceOn, today) {
+    const dates = Object.keys(series[0]?.dailyBalances ?? {}).sort();
+    const completed = dates.filter(d => d < today);
+    const candidates = (completed.length ? completed : dates).slice(-1 - MAX_DAYS_BACK).reverse();
+    const held = series.filter(s => Number(s.dailyBalances[candidates[0]]?.totalBalance ?? 0) > 0);
+    const pricedDays = [];
+    for (const { token } of held) {
+        const days = new Set();
+        for (const date of candidates) if (await priceOn(token, date)) days.add(date);
+        if (days.size) pricedDays.push(days);
+    }
+    return {
+        valuationDate: candidates.find(date => pricedDays.every(days => days.has(date))) ?? candidates[0],
+        pricesUnavailable: held.length > 0 && pricedDays.length === 0
+    };
+}
+
 /**
  * Heavy per-currency computation, cached. Runs the full-history FIFO for every
- * token to get current holdings, cost basis, the per-day realized series, current
- * prices/value/unrealized, and keeps each token's daily balances for IB passes.
+ * token to get the holdings on the valuation date, cost basis, the per-day realized
+ * series, value/unrealized, and keeps each token's daily balances for IB passes.
  */
 async function computeBase(currency, onProgress, force) {
     const exclusions = JSON.stringify(await getTokenExclusions());
@@ -117,13 +160,22 @@ async function computeBase(currency, onProgress, force) {
     const holdings = [];
     let nearStakedCostBasis = 0; // staked share of NEAR's FIFO cost basis (see below)
 
+    const series = [];
+    for (let i = 0; i < tokens.length; i++) {
+        onProgress(`Reading ${tokens[i].displaySymbol} (${i + 1}/${tokens.length})`);
+        const { dailyBalances } = await calculateYearReportData(tokens[i].token);
+        series.push({ token: tokens[i].token, dailyBalances });
+    }
+    const { valuationDate, pricesUnavailable } = await pickValuationDate(
+        series, (token, date) => getEODPrice(currency, date, token), new Date().toISOString().slice(0, 10));
+
     for (let i = 0; i < tokens.length; i++) {
         const t = tokens[i];
         onProgress(`Calculating ${t.displaySymbol} (${i + 1}/${tokens.length})`);
 
-        const excluded = EXCLUDED_STAKING_SYMBOLS.has(t.symbol.toUpperCase());
-
-        const { dailyBalances } = await calculateYearReportData(t.token);
+        // Nothing after the valuation date: a movement there has no price yet.
+        const dailyBalances = Object.fromEntries(
+            Object.entries(series[i].dailyBalances).filter(([date]) => date <= valuationDate));
         const { openPositions } = await calculateProfitLoss(dailyBalances, currency, t.token);
 
         const decimalConversionValue = t.token
@@ -160,11 +212,8 @@ async function computeBase(currency, onProgress, force) {
         holdings.push({
             token: t.token,
             symbol: t.symbol,
-            // What its spot price is asked for under: the contract when the
-            // gateway prices it by its own rate, the ticker otherwise.
-            priceKey: (await priceKeyFor(t.token)) ?? t.symbol,
             displaySymbol: t.displaySymbol,
-            excluded,
+            liquidStaking: LIQUID_STAKING_SYMBOLS.has(String(t.symbol).toUpperCase()),
             amount,
             costBasis: holdingCostBasis,
             missingCostBasis: amount > DUST_THRESHOLD && !(holdingCostBasis > 0),
@@ -174,48 +223,25 @@ async function computeBase(currency, onProgress, force) {
         });
     }
 
-    onProgress('Fetching current prices');
-    const pricedSymbols = holdings.filter(h => h.amount > DUST_THRESHOLD).map(h => h.priceKey);
-    let currentPrices = {};
-    let pricesUnavailable = false;
-    // When the prices were set, so the page can say what "now" means. The
-    // oldest of them, since that is how current the total is; the time they
-    // were asked for when the gateway does not say.
-    let pricesAsOf = null;
-    try {
-        const askedAt = Date.now();
-        const quotes = await getCurrentQuotes(pricedSymbols, currency);
-        currentPrices = quotes.prices;
-        const times = Object.keys(currentPrices)
-            .filter(k => currentPrices[k] != null)
-            .map(k => quotes.updatedAt[k] ?? askedAt);
-        pricesAsOf = times.length ? Math.min(...times) : null;
-    } catch (e) {
-        // Price service unreachable (transient, affects every token). Keep going so
-        // cached cost basis / realized still render, but flag it so the page can say
-        // so explicitly rather than making every holding look like it has "no price".
-        currentPrices = {};
-        if (e instanceof PriceServiceUnavailableError) {
-            pricesUnavailable = true;
-        } else {
-            throw e;
-        }
+    onProgress('Reading daily prices');
+    for (const h of holdings) {
+        h.price = h.amount > DUST_THRESHOLD
+            ? (await getEODPrice(currency, valuationDate, h.token)) || null : null;
     }
+    const nearPrice = (await getEODPrice(currency, valuationDate, NEAR_TOKEN)) || null;
 
     let totalValue = 0;
     let totalCost = 0;
-    let excludedValue = 0;
     for (const h of holdings) {
-        const price = currentPrices[h.priceKey] ?? null;
-        h.price = price;
+        const price = h.price;
         h.value = price != null ? h.amount * price : null;
         h.priceMissing = price == null && h.amount > DUST_THRESHOLD;
         h.unrealized = (h.value != null) ? h.value - h.costBasis : null;
         h.unrealizedPct = (h.unrealized != null && h.costBasis > 0)
             ? (h.unrealized / h.costBasis) * 100 : null;
         if (h.value != null) {
-            if (h.excluded) excludedValue += h.value;
-            else { totalValue += h.value; totalCost += h.costBasis; }
+            totalValue += h.value;
+            totalCost += h.costBasis;
         }
     }
 
@@ -227,27 +253,42 @@ async function computeBase(currency, onProgress, force) {
     if (nearHolding) {
         for (const ds in nearHolding.dailyBalances) {
             const sb = nearHolding.dailyBalances[ds].stakingBalance;
-            if (sb) stakedRawByDate[ds] = sb;
+            // Zero included: it is what ends a stake. Skipped, the last balance
+            // above zero stayed the latest one, and unstaked NEAR was counted
+            // both as staked and as whatever it had become.
+            if (sb != null) stakedRawByDate[ds] = sb;
         }
     }
 
     const base = {
-        currency, holdings, totalValue, totalCost, excludedValue,
+        currency, holdings, totalValue, totalCost,
         stakedRawByDate,
         stakedCostBasis: nearStakedCostBasis,
         pricesUnavailable,
-        pricesAsOf,
-        nearPrice: currentPrices['NEAR'] ?? null,
+        valuationDate,
+        nearPrice,
         nearDecimal: Math.pow(10, -24)
     };
     baseCache.set(currency, base);
     return base;
 }
 
+function liquidStakingTotal(base) {
+    return base.holdings.reduce((sum, h) => sum + (h.liquidStaking ? h.value ?? 0 : 0), 0);
+}
+
+// A period opens with what the day before it closed with: the same holdings at the
+// same prices, so an opening on 1 January is the closing on 31 December. That day
+// can be later than the last one with prices, and the period then opens there.
+function openingPriceDate(base, fromDate) {
+    const dayBefore = new Date(Date.parse(fromDate) - 86_400_000).toISOString().slice(0, 10);
+    return dayBefore > base.valuationDate ? base.valuationDate : dayBefore;
+}
+
 /**
  * IB snapshot (opening balance) per token at `fromDate`: holdings and cost basis
- * from a FIFO pass truncated to days BEFORE fromDate, valued at the EOD price on
- * fromDate. Cached per currency+date.
+ * from a FIFO pass truncated to days BEFORE fromDate, valued at the EOD price of
+ * the last of them. Cached per currency+date.
  */
 async function computeIbSnapshot(base, currency, fromDate, onProgress) {
     const cacheKey = `${currency}|${fromDate}`;
@@ -256,6 +297,7 @@ async function computeIbSnapshot(base, currency, fromDate, onProgress) {
     }
 
     const snapshot = new Map();
+    const priceDate = openingPriceDate(base, fromDate);
     for (const h of base.holdings) {
         // Truncate daily balances to days strictly before the from date.
         const truncated = {};
@@ -286,7 +328,7 @@ async function computeIbSnapshot(base, currency, fromDate, onProgress) {
 
         let ibValue = null;
         if (ibAmount > DUST_THRESHOLD) {
-            const ibPrice = await getEODPrice(currency, fromDate, h.token);
+            const ibPrice = await getEODPrice(currency, priceDate, h.token);
             ibValue = ibPrice ? ibAmount * ibPrice : null;
         } else {
             ibValue = 0;
@@ -314,6 +356,7 @@ export async function calculatePortfolio(currency, fromDate, onProgress = () => 
     let totalRealized = 0;
     let ibValue = 0;
     let ibCost = 0;
+    let ibLiquidUnrealized = 0;
 
     const holdings = base.holdings.map(h => {
         let realized = 0;
@@ -321,16 +364,18 @@ export async function calculatePortfolio(currency, fromDate, onProgress = () => 
             if (r.date >= fromDate) realized += r.net;
         }
         const ib = ibSnapshot.get(h.token) || { ibAmount: 0, ibCostBasis: 0, ibValue: 0 };
-        if (!h.excluded) {
-            totalRealized += realized;
-            ibCost += ib.ibCostBasis || 0;
-            ibValue += ib.ibValue || 0;
-        }
+        totalRealized += realized;
+        ibCost += ib.ibCostBasis || 0;
+        ibValue += ib.ibValue || 0;
+        // Without a price there is no saying what was gained: not a loss of it all.
+        if (ib.ibValue != null) ibLiquidUnrealized += ib.ibValue - (ib.ibCostBasis || 0);
         return {
             token: h.token,
             symbol: h.symbol,
             displaySymbol: h.displaySymbol,
-            excluded: h.excluded,
+            liquidStaking: h.liquidStaking,
+            // What it is worth in NEAR, which is how a wallet shows a stake.
+            stakedNear: h.liquidStaking && h.value != null && base.nearPrice ? h.value / base.nearPrice : null,
             amount: h.amount,
             price: h.price,
             value: h.value,
@@ -351,6 +396,7 @@ export async function calculatePortfolio(currency, fromDate, onProgress = () => 
         .sort((a, b) => (b.value ?? -1) - (a.value ?? -1));
 
     const totalUnrealized = base.totalValue - base.totalCost;
+    const liquidStakingValue = liquidStakingTotal(base);
 
     // Staked NEAR (shown on its own line, kept out of the liquid IB→UB movement).
     // Current = latest staking balance; IB = last staking balance before fromDate
@@ -365,7 +411,7 @@ export async function calculatePortfolio(currency, fromDate, onProgress = () => 
     const stakedAmount = currentStakedRaw * base.nearDecimal;
     const ibStakedAmount = ibStakedRaw * base.nearDecimal;
     const stakedValue = base.nearPrice != null ? stakedAmount * base.nearPrice : null;
-    const ibNearPrice = ibStakedAmount > DUST_THRESHOLD ? await getEODPrice(currency, fromDate, NEAR_TOKEN) : 0;
+    const ibNearPrice = ibStakedAmount > DUST_THRESHOLD ? await getEODPrice(currency, openingPriceDate(base, fromDate), NEAR_TOKEN) : 0;
     const ibStakedValue = ibStakedAmount > DUST_THRESHOLD ? ibStakedAmount * ibNearPrice : 0;
     // Staked NEAR's share of the FIFO cost basis (see computeBase), so the staked
     // row shows real unrealized P/L instead of pure market value.
@@ -378,25 +424,35 @@ export async function calculatePortfolio(currency, fromDate, onProgress = () => 
     const ibStakedUnrealized = ibStakedAmount > DUST_THRESHOLD && ibStakedCostBasis > 0
         ? ibStakedValue - ibStakedCostBasis : null;
 
+    // Unrealized is measured from what a holding cost, whenever that was. Only its
+    // change since the opening belongs to the period. Staked NEAR counts at both
+    // ends, or staking would move a gain in or out of the result.
+    const ibUnrealized = ibLiquidUnrealized + (ibStakedUnrealized ?? 0);
+    const unrealizedChange = totalUnrealized + (stakedUnrealized ?? 0) - ibUnrealized;
+
     return {
         currency,
         fromDate,
         pricesUnavailable: base.pricesUnavailable,
-        pricesAsOf: base.pricesAsOf,
+        valuationDate: base.valuationDate,
         holdings: visibleHoldings,
-        // UB (now) — liquid holdings
+        // UB (valuation date) — every token held, liquid-staking tokens included
         totalValue: base.totalValue,
         totalCost: base.totalCost,
         totalUnrealized,
         totalUnrealizedPct: base.totalCost > 0 ? (totalUnrealized / base.totalCost) * 100 : null,
-        excludedValue: base.excludedValue,
         // IB (opening balance) — liquid holdings
         ibValue,
         ibCost,
         // Period result
         totalRealized,
-        totalResult: totalRealized + totalUnrealized,
-        // Staking (NEAR), shown separately
+        ibUnrealized,
+        unrealizedChange,
+        totalResult: totalRealized + unrealizedChange,
+        // The part of totalValue that is liquid-staking tokens, and its worth in NEAR
+        liquidStakingValue,
+        liquidStakingNear: base.nearPrice ? liquidStakingValue / base.nearPrice : null,
+        // NEAR in staking pools, not in totalValue
         stakedAmount,
         stakedValue,
         stakedCostBasis,
@@ -425,8 +481,9 @@ function toIso(date) {
 }
 
 /**
- * Build the list of sample dates from fromDate to today (inclusive) at the given
- * granularity. Today is always the final point so the chart ends "now".
+ * Build the list of sample dates from fromDate to `today` (inclusive) at the given
+ * granularity. `today` is always the final point; the chart passes the valuation
+ * date, so it ends where the summary cards are.
  *   - 'day'   : every calendar day
  *   - 'week'  : every 7th day from fromDate
  *   - 'month' : the 1st of each month from fromDate's month
@@ -481,9 +538,10 @@ function latestAtOrBefore(sortedKeys, date) {
  * changes.
  *
  * For each sample date: liquid = Σ (on-chain balance that day × EOD price that day)
- * over non-excluded tokens; staked = staked NEAR that day × NEAR EOD price that day.
+ * over all tokens but the liquid-staking ones; staked = those, and NEAR in staking
+ * pools that day × NEAR EOD price that day.
  * Missing prices carry forward the last known price (relevant past CoinGecko's
- * ~365-day altcoin history limit). The final point is anchored to the current
+ * ~365-day altcoin history limit). The final point is anchored to the
  * totals so the chart's end matches the summary cards exactly.
  *
  * @param {string} currency - lowercase currency code (e.g. 'nok')
@@ -497,8 +555,7 @@ export async function calculatePortfolioSeries(currency, fromDate, granularity =
     const base = await computeBase(currency, onProgress, force);
     onProgress('Building value history');
 
-    const today = new Date().toISOString().slice(0, 10);
-    const sampleDates = buildSampleDates(fromDate, today, granularity);
+    const sampleDates = buildSampleDates(fromDate, base.valuationDate, granularity);
 
     // Price history per token, fetched once and looked up locally with carry-forward.
     const priceCache = new Map(); // token -> { map, keys }
@@ -523,36 +580,36 @@ export async function calculatePortfolioSeries(currency, fromDate, granularity =
     const series = [];
     for (const d of sampleDates) {
         let liquid = 0;
+        let staked = 0;
         for (const h of base.holdings) {
-            if (h.excluded) continue;
             const day = h.dailyBalances[d];
             if (!day) continue;
             const raw = Number(day.accountBalance);
             if (!raw) continue;
             const amount = raw * h.decimalConversionValue;
             const price = priceOn(await priceInfo(h.token), d);
-            if (price) liquid += amount * price;
+            if (!price) continue;
+            if (h.liquidStaking) staked += amount * price;
+            else liquid += amount * price;
         }
 
-        let staked = 0;
         const sIdx = latestAtOrBefore(stakedKeys, d);
         if (sIdx >= 0) {
             const stakedRaw = base.stakedRawByDate[stakedKeys[sIdx]];
             const nearPrice = priceOn(nearInfo, d);
-            if (stakedRaw && nearPrice) staked = stakedRaw * base.nearDecimal * nearPrice;
+            if (stakedRaw && nearPrice) staked += stakedRaw * base.nearDecimal * nearPrice;
         }
 
         series.push({ date: d, liquid, staked, total: liquid + staked });
     }
 
-    // Anchor the final point to the live totals so the chart end matches the cards.
+    // Anchor the final point to the totals so the chart end matches the cards.
     if (series.length) {
         const last = series[series.length - 1];
-        last.liquid = base.totalValue;
+        const liquidStakingValue = liquidStakingTotal(base);
+        last.liquid = base.totalValue - liquidStakingValue;
         const currentStakedRaw = stakedKeys.length ? base.stakedRawByDate[stakedKeys[stakedKeys.length - 1]] : 0;
-        last.staked = (base.nearPrice != null && currentStakedRaw)
-            ? currentStakedRaw * base.nearDecimal * base.nearPrice
-            : last.staked;
+        last.staked = liquidStakingValue + currentStakedRaw * base.nearDecimal * (base.nearPrice ?? 0);
         last.total = last.liquid + last.staked;
     }
 
@@ -593,24 +650,13 @@ function earnsWithoutMoving(holding, fromDate) {
 /**
  * Does this holding take part in the flow decomposition?
  *
- * Two ways to answer wrongly, and the decomposition is an identity — opening
- * plus flows plus gain equals closing — so either one leaves `gain` quietly
- * absorbing the mistake.
- *
- * A liquid-staking token is excluded from the portfolio total, which means its
- * value is in neither the opening figure nor the closing one. Counting what
- * moved in and out of it as flows puts one side of the identity out and the
- * other in: buying it would read as money leaving the portfolio for nowhere. It
- * is in the total or it is out of it, for value and flows alike.
- *
- * And not having moved is not the same as having nothing to price. A holding
- * that only staked has rewards to value and no movement to trigger the lookup,
- * so leaving it out valued those rewards at nothing — which reports income as
- * the market having moved, the one distinction the split between rewards and
- * value change exists to draw.
+ * Not having moved is not the same as having nothing to price. A holding that
+ * only staked has rewards to value and no movement to trigger the lookup, so
+ * leaving it out valued those rewards at nothing — which reports income as the
+ * market having moved, the one distinction the split between rewards and value
+ * change exists to draw.
  */
 export function takesPartInFlows(holding, { movementCount = 0, fromDate } = {}) {
-    if (holding?.excluded) return false;
     return movementCount > 0 || earnsWithoutMoving(holding, fromDate);
 }
 
@@ -687,7 +733,7 @@ export async function calculateFlowDecomposition(currency, fromDate, onProgress 
     };
 
     // An upper bound for movements that cannot be priced on their day — price
-    // history routinely lags the last few days for smaller tokens. Today's price
+    // history routinely lags the last few days for smaller tokens. The latest price
     // is enough: the only question is whether the movement could matter.
     const currentBySymbol = {};
     for (const h of base.holdings) {
@@ -703,9 +749,6 @@ export async function calculateFlowDecomposition(currency, fromDate, onProgress 
     // from the price moving.
     let stakingRewards = 0;
     for (const holding of base.holdings) {
-        // Rewards on a holding outside the total belong outside `gain` too, and
-        // saying so beats relying on the missing price map to drop them.
-        if (holding.excluded) continue;
         for (const [date, day] of Object.entries(holding.dailyBalances ?? {})) {
             if (fromDate && date < fromDate) continue;
             const raw = Number(day?.stakingRewards ?? 0);

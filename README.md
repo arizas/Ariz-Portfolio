@@ -80,11 +80,11 @@ The server side (history export, prices, sync) is provided by the Ariz gateway a
 
 **History and balances.** Each account's history comes from an accounting export service behind the Ariz gateway. The service indexes the account and returns its balance changes along with pre-computed balances, so the browser no longer reconstructs balances one transaction at a time. Confidential NEAR Intents history is fetched directly from the 1Click service with the account's own signature.
 
-**Deposits and withdrawals.** Balance changes are added up across all the accounts you have configured, so transfers between your own accounts cancel out. Movements to and from staking pools are not counted as deposits or withdrawals, and neither is NEAR sent to your own confidential deposit address.
+**Deposits and withdrawals.** Balance changes are added up across all the accounts you have configured, so transfers between your own accounts cancel out. Movements to and from staking pools are not counted as deposits or withdrawals, and neither is NEAR moved between your account and NEAR Intents or sent to your own confidential deposit address.
 
 **Staking rewards** are derived from the staking balance series: the change in staked balance that is not explained by your own deposits or withdrawals.
 
-**Prices** are daily prices served by the gateway. Each price records the date it comes from, and missing days are filled in when you load from the server. A swap is valued on one figure for both sides, chosen in this order: the value the swap venue reported, a stablecoin leg, the end-of-day price of the token received, and the end-of-day price of the token given. A confidential stake is treated as a swap into stNEAR.
+**Prices** are daily prices served by the gateway. Each price records the date it comes from, and missing days are filled in when you load from the server. The Portfolio page uses the same daily prices as the year report, for the last completed day that has them. A swap is valued on one figure for both sides, chosen in this order: the value the swap venue reported, a stablecoin leg, the end-of-day price of the token received, and the end-of-day price of the token given. A confidential stake is treated as a swap into stNEAR.
 
 **Profit/loss** uses First-In-First-Out: each disposal is matched against the oldest acquisitions still held.
 

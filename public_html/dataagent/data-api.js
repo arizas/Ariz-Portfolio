@@ -158,7 +158,7 @@ const DATASETS = {
         tokens: (row) => [row.token, row.symbol],
     },
     portfolioHoldings: {
-        description: 'The Portfolio page: each token held now, its value, cost basis and unrealized result, its realized result since fromDate, and what it held at fromDate.',
+        description: 'The Portfolio page: each token held on the last day with prices, its value, cost basis and unrealized result, its realized result since fromDate, and what it held at fromDate.',
         report: 'portfolio',
         load: (args, reports) => reports.portfolio(args).then((report) => report.holdings),
         tokens: (row) => [row.token, row.symbol],
@@ -541,7 +541,7 @@ export function createDataSession({
          */
         yearReport: async (args = {}) => (await reports.year(await withCurrency(args))).summary,
 
-        /** The Portfolio page's figures: holdings now, and the change since fromDate. */
+        /** The Portfolio page's figures: holdings on the last day with prices, and the change since fromDate. */
         portfolio: async (args = {}) => (await reports.portfolio(await withCurrency(args))).summary,
 
         /**

@@ -1,5 +1,6 @@
 import { requireHomeCurrency, wireHomeCurrencyLink } from '../homecurrency/home-currency.js';
 import { calculatePortfolio, calculatePortfolioSeries, calculateFlowDecomposition, DUST_THRESHOLD } from './portfolio-data.js';
+import { groupHoldings, realizedByToken } from './holdings-groups.js';
 import { renderPortfolioChart } from './portfolio-chart.js';
 import html from './portfolio-page.component.html.js';
 import { browserLocale } from '../util/locale.js';
@@ -26,12 +27,13 @@ customElements.define('portfolio-page',
             this.valueChart = this.shadowRoot.querySelector('#value-chart');
             this.holdingsEl = this.shadowRoot.querySelector('#holdings');
             this.holdingsSection = this.shadowRoot.querySelector('#holdings-section');
+            this.realizedSection = this.shadowRoot.querySelector('#realized-section');
+            this.realizedEl = this.shadowRoot.querySelector('#realized');
             this.flowsSection = this.shadowRoot.querySelector('#flows-section');
             this.flowsEl = this.shadowRoot.querySelector('#flows');
             // Seam so the panel can be tested without OPFS or the network.
             this.__calculateFlowDecomposition = calculateFlowDecomposition;
             this.__calculatePortfolioSeries = calculatePortfolioSeries;
-            this.excludedNoteEl = this.shadowRoot.querySelector('#excluded-note');
             this.fromMonthSelect = this.shadowRoot.querySelector('#frommonthselect');
             this.fromYearSelect = this.shadowRoot.querySelector('#fromyearselect');
             this.refreshButton = this.shadowRoot.querySelector('#refreshbutton');
@@ -123,6 +125,7 @@ customElements.define('portfolio-page',
                 this.topSection.hidden = false;
                 this.summaryEl.hidden = true;
                 this.chartPanel.hidden = true;
+                this.realizedSection.hidden = true;
                 this.holdingsSection.hidden = false;
                 this.holdingsEl.innerHTML =
                     `<div class="alert alert-danger">Could not calculate portfolio: ${escapeHtml(e.message)}</div>`;
@@ -162,27 +165,32 @@ customElements.define('portfolio-page',
             const cur = portfolio.currency.toUpperCase();
             const money = makeMoneyFormatter(cur);
             const fromLabel = formatDate(portfolio.fromDate);
-            // "Now" is when the spot prices were set, which a cached page can be
-            // well past.
-            this.nowLabel = portfolio.pricesAsOf != null ? formatDateTime(portfolio.pricesAsOf) : 'Now';
+            // The day the holdings are counted and priced on, which is never today:
+            // today has no daily price until it is over.
+            this.nowLabel = formatDate(portfolio.valuationDate);
             const realizedClass = portfolio.totalRealized >= 0 ? 'gain' : 'loss';
-            const unrealClass = portfolio.totalUnrealized >= 0 ? 'gain' : 'loss';
+            const unrealClass = portfolio.unrealizedChange >= 0 ? 'gain' : 'loss';
             const resultClass = portfolio.totalResult >= 0 ? 'gain' : 'loss';
-            const pctText = portfolio.totalUnrealizedPct == null ? '' : formatSignedPct(portfolio.totalUnrealizedPct);
 
-            const hasStaking = portfolio.stakedAmount > 1e-9;
-            const totalNow = hasStaking ? portfolio.totalWithStaked : portfolio.totalValue;
-            const openingNow = hasStaking ? portfolio.ibWithStaked : portfolio.ibValue;
+            // Staked two ways: NEAR in a staking pool, and tokens such as stNEAR.
+            const poolStaked = portfolio.stakedAmount > DUST_THRESHOLD;
+            const tokenStakedValue = portfolio.liquidStakingValue || 0;
+            const hasStaking = poolStaked || tokenStakedValue > 0;
+            const stakedValue = (portfolio.stakedValue || 0) + tokenStakedValue;
+            const stakedNear = portfolio.stakedAmount + (portfolio.liquidStakingNear || 0);
+            // Staked on both ends, whatever is staked now: what was staked at the
+            // opening and unstaked since was still part of what it opened with.
+            const totalNow = portfolio.totalWithStaked;
+            const openingNow = portfolio.ibWithStaked;
 
             // In a non-USD currency the unrealized P/L also carries currency (FX)
             // effects on USD-denominated assets, so it isn't a plain FX multiple of
             // the USD figure. Make that explicit.
-            const unrealCap = cur === 'USD'
-                ? 'market change on current holdings'
-                : `market change · incl. currency (FX) effects in ${cur}`;
+            const sincePurchase = portfolio.totalUnrealized + (portfolio.stakedUnrealized || 0);
+            const unrealCap = `market change since ${escapeHtml(fromLabel)}${cur === 'USD' ? '' : ` · incl. currency (FX) effects in ${cur}`}<br>${formatSigned(sincePurchase, money)} since purchase`;
 
             const heroSub = hasStaking
-                ? `<div class="hero-sub">${money(portfolio.totalValue)} liquid <span class="muted">+</span> ${money(portfolio.stakedValue || 0)} staked <span class="muted">(${formatTokenAmount(portfolio.stakedAmount)} NEAR)</span></div>`
+                ? `<div class="hero-sub">${money(portfolio.totalValue - tokenStakedValue)} liquid <span class="muted">+</span> ${money(stakedValue)} staked <span class="muted">(${formatTokenAmount(stakedNear)} NEAR)</span></div>`
                 : '';
 
             this.topSection.hidden = false;
@@ -190,14 +198,15 @@ customElements.define('portfolio-page',
             this.summaryEl.innerHTML = `
                 ${portfolio.pricesUnavailable ? `
                 <div class="card-surface price-warning" role="alert">
-                    ⚠ Couldn't reach the price service, so current values are unavailable.
-                    Cost basis and realized P/L below are from cached price history.
-                    Try <strong>Refresh</strong> in a moment.
+                    ⚠ No daily prices for the last week, so values are unavailable.
+                    Cost basis and realized P/L below are from stored price history.
+                    <strong>Load from server</strong> on the Accounts page fetches the missing days.
                 </div>` : ''}
                 <div class="card-surface hero-card">
-                    <div class="label">Total value${portfolio.pricesAsOf != null ? '' : ' now'}${hasStaking ? ' <span class="muted">(incl. staked)</span>' : ''}${portfolio.pricesAsOf != null ? ` <span class="muted">· prices as of ${escapeHtml(this.nowLabel)}</span>` : ''}</div>
+                    <div class="label">Total value${hasStaking ? ' <span class="muted">(incl. staked)</span>' : ''} <span class="muted">· ${escapeHtml(this.nowLabel)}</span></div>
                     <div class="hero-value">${money(totalNow)}</div>
                     ${heroSub}
+                    <div class="footnote">Holdings and daily prices of ${escapeHtml(this.nowLabel)}, the same as that day in the year report. Later movements are not included.</div>
                 </div>
 
                 <div class="section-label">Result this fiscal year · since ${escapeHtml(fromLabel)}</div>
@@ -208,14 +217,14 @@ customElements.define('portfolio-page',
                         <div class="cap">swaps and sales · net of fees and slippage</div>
                     </div>
                     <div class="card-surface metric-card">
-                        <div class="label">Unrealized</div>
-                        <div class="value ${unrealClass}">${formatSigned(portfolio.totalUnrealized, money)}${pctText ? ` <span class="metric-pct ${unrealClass}">${pctText}</span>` : ''}</div>
+                        <div class="label">Change in unrealized</div>
+                        <div class="value ${unrealClass}">${formatSigned(portfolio.unrealizedChange, money)}</div>
                         <div class="cap">${unrealCap}</div>
                     </div>
                     <div class="card-surface metric-card result">
                         <div class="label ${resultClass}">= Result</div>
                         <div class="value ${resultClass}">${formatSigned(portfolio.totalResult, money)}</div>
-                        <div class="cap ${resultClass}">realized + unrealized</div>
+                        <div class="cap ${resultClass}">realized + change in unrealized</div>
                     </div>
                 </div>
                 <div class="footnote">Realized is net of gas, fees and slippage — every swap counts as a disposal (FIFO). Verify before reporting.</div>
@@ -234,48 +243,27 @@ customElements.define('portfolio-page',
                 </div>
             `;
 
-            // Holdings (liquid), with a dedicated staked row on top when present.
             this.holdingsSection.hidden = false;
-            // Only what is held now. A token sold out of still has its realized
-            // result in the total above, and in the year report; as a card here
-            // it read "value unknown", since nothing asks for the price of a
-            // zero balance.
-            const held = portfolio.holdings.filter(h => h.amount > DUST_THRESHOLD);
-            const maxValue = Math.max(1, ...held.map(h => h.value ?? 0));
-            const stakedUnrealizedHtml = portfolio.stakedUnrealized != null
-                ? `<span class="${portfolio.stakedUnrealized >= 0 ? 'gain' : 'loss'}">${formatSigned(portfolio.stakedUnrealized, money)}</span>`
-                : '<span class="muted">not realized</span>';
-            const stakedRow = hasStaking ? `
-                <div class="holding-card">
-                    <div>
-                        <div class="holding-head">
-                            <span class="holding-symbol">NEAR — staked</span>
-                            <span class="flag">staking</span>
-                        </div>
-                        <div class="holding-amount">${formatTokenAmount(portfolio.stakedAmount)} NEAR ${portfolio.stakedValue != null ? `@ ${money(portfolio.stakedValue / portfolio.stakedAmount)}` : ''}</div>
-                        ${portfolio.stakedCostBasis > 0 ? `<div class="holding-amount">Cost basis: ${money(portfolio.stakedCostBasis)}</div>` : ''}
-                    </div>
-                    <div class="holding-values">
-                        <div class="holding-value">${portfolio.stakedValue != null ? money(portfolio.stakedValue) : '<span class="muted">value unknown</span>'}</div>
-                        <div class="holding-pl">${stakedUnrealizedHtml}</div>
-                    </div>
-                </div>
-            ` : '';
-            this.holdingsEl.innerHTML = stakedRow + held
-                .map(h => this.renderHolding(h, money, maxValue))
-                .join('');
+            const { groups, small } = groupHoldings(portfolio);
+            this.holdingsEl.innerHTML = groups.map(g => this.renderHolding(g, money)).join('')
+                + (small.length ? `
+                <details class="small-holdings">
+                    <summary>
+                        <span>Other (${small.length})</span>
+                        <span>${money(small.reduce((total, g) => total + g.value, 0))}</span>
+                    </summary>
+                    ${small.map(g => this.renderHolding(g, money)).join('')}
+                </details>` : '');
 
-            // Excluded staking note
-            const excludedHoldings = held.filter(h => h.excluded);
-            if (excludedHoldings.length > 0) {
-                const names = excludedHoldings.map(h => safeTokenName(h.displaySymbol)).join(', ');
-                this.excludedNoteEl.hidden = false;
-                this.excludedNoteEl.innerHTML =
-                    `Excluded from total (treated as staking): ${escapeHtml(names)} `
-                    + `– value ${money(portfolio.excludedValue)}.`;
-            } else {
-                this.excludedNoteEl.hidden = true;
-            }
+            const realized = realizedByToken(portfolio);
+            this.realizedSection.hidden = realized.length === 0;
+            const signed = v => `<span class="${v >= 0 ? 'gain' : 'loss'}">${formatSigned(v, money)}</span>`;
+            this.realizedEl.innerHTML = `
+                <div class="flows-body">
+                    ${realized.map(r => `<div class="flow-row"><span class="flow-label">${escapeHtml(r.name)}</span><span class="amount">${signed(r.realized)}</span></div>`).join('')}
+                    <div class="flow-row sum"><span class="flow-label">Realized since ${escapeHtml(fromLabel)}</span><span class="amount">${signed(portfolio.totalRealized)}</span></div>
+                    <div class="footnote">What was sold or swapped, whether or not any is still held. Wrapping NEAR into wNEAR counts as a sale of NEAR.</div>
+                </div>`;
         }
 
         // Where the money came from. The page shows opening and now but cannot
@@ -393,7 +381,7 @@ customElements.define('portfolio-page',
                     ${row('Added, net', signed(added), 'sum')}
                     ${r.rewards ? row('Rewards received', signed(r.rewards)) : ''}
                     ${row('Value change', signed(r.valueChange ?? r.gain))}
-                    ${row(escapeHtml(this.nowLabel ?? 'Now'), money(r.closing), 'sum')}
+                    ${row(escapeHtml(this.nowLabel ?? 'Closing'), money(r.closing), 'sum')}
                     <div class="flow-lead">
                         Of the <strong>${money(Math.abs(change))}</strong>
                         ${change >= 0 ? 'increase' : 'decrease'},
@@ -410,60 +398,45 @@ customElements.define('portfolio-page',
                 </div>`;
         }
 
-        renderHolding(h, money, maxValue) {
-            const amountText = `${formatTokenAmount(h.amount)} ${escapeHtml(safeTokenName(h.symbol))}`;
-            const priceText = h.price != null ? `@ ${money(h.price)}` : '';
-            const valueText = h.value != null ? money(h.value) : '<span class="muted">value unknown</span>';
-
-            let plText = '';
-            if (h.excluded) {
-                plText = '<span class="muted">staking</span>';
-            } else if (h.unrealized != null) {
-                const cls = h.unrealized >= 0 ? 'gain' : 'loss';
-                const pct = h.unrealizedPct == null ? '' : ` (${formatSignedPct(h.unrealizedPct)})`;
-                plText = `<span class="${cls}">${formatSigned(h.unrealized, money)}${pct}</span>`;
-            } else {
-                plText = '<span class="muted">—</span>';
-            }
-
-            // Realized (period) line — only when there is something realized.
-            let realizedText = '';
-            if (!h.excluded && Math.abs(h.realized) > 1e-9) {
-                const cls = h.realized >= 0 ? 'gain' : 'loss';
-                realizedText = `<div class="holding-pl">Realized: <span class="${cls}">${formatSigned(h.realized, money)}</span></div>`;
-            }
-
-            // Opening balance line — only when there was an opening balance for this token.
-            let ibText = '';
-            if (h.ibAmount > 1e-9) {
-                const ibVal = h.ibValue != null ? money(h.ibValue) : '–';
-                ibText = `<div class="holding-amount">Opening: ${ibVal}</div>`;
-            }
-
-            const flags = [];
-            if (h.priceMissing) flags.push('<span class="flag">no price</span>');
-            if (h.missingCostBasis) flags.push('<span class="flag">no cost basis</span>');
-            const flagsHtml = flags.length ? ` ${flags.join(' ')}` : '';
-
-            const barPct = h.value != null && !h.excluded ? Math.round((h.value / maxValue) * 100) : 0;
-
+        renderHolding(group, money) {
+            const single = group.lines.length === 1;
+            const share = group.share != null ? group.share * 100 : null;
             return `
-                <div class="holding-card${h.excluded ? ' excluded' : ''}">
-                    <div>
-                        <div class="holding-head">
-                            <span class="holding-symbol">${escapeHtml(h.displaySymbol)}</span>${flagsHtml}
-                        </div>
-                        <div class="holding-amount">${amountText} ${priceText}</div>
-                        ${ibText}
-                    </div>
-                    <div class="holding-values">
-                        <div class="holding-value">${valueText}</div>
-                        <div class="holding-pl">${plText}</div>
-                        ${realizedText}
-                    </div>
-                    <div class="alloc-bar"><span style="width:${barPct}%"></span></div>
+                <div class="holding-card">
+                    ${single
+                        ? this.renderHoldingLine(group.lines[0], money, { share, opening: group.opening })
+                        : this.renderHoldingLine({ ...group, amount: group.assetAmount }, money, { share, opening: group.opening })}
+                    <div class="alloc-bar"><span style="width:${(share ?? 0).toFixed(1)}%"></span></div>
+                    ${single ? '' : `<div class="holding-lines">${group.lines.map(line => `
+                        <div class="holding-line">${this.renderHoldingLine(line, money)}</div>`).join('')}
+                    </div>`}
                 </div>
             `;
+        }
+
+        renderHoldingLine(h, money, { share = null, opening = 0 } = {}) {
+            const flags = [];
+            if (h.staking) flags.push('staking');
+            if (h.priceMissing) flags.push('no price');
+            if (h.missingCostBasis) flags.push('no cost basis');
+            const amount = h.amount != null
+                ? `${formatTokenAmount(h.amount)} ${escapeHtml(safeTokenName(h.symbol))}${h.price != null ? ` @ ${money(h.price)}` : ''}` : '';
+            const pct = h.costBasis > 0 && h.unrealized != null ? ` (${formatSignedPct(h.unrealized / h.costBasis * 100)})` : '';
+            return `
+                <div>
+                    <div class="holding-head">
+                        <span class="holding-symbol">${escapeHtml(h.name)}</span>${flags.map(f => ` <span class="flag">${f}</span>`).join('')}
+                    </div>
+                    ${amount ? `<div class="holding-amount">${amount}</div>` : ''}
+                    ${h.stakedNear != null ? `<div class="holding-amount">= ${formatTokenAmount(h.stakedNear)} NEAR staked</div>` : ''}
+                    ${h.costBasis > 0 ? `<div class="holding-amount holding-cost">Cost basis: ${money(h.costBasis)}</div>` : ''}
+                    ${opening !== 0 ? `<div class="holding-amount">Opening: ${opening != null ? money(opening) : '–'}</div>` : ''}
+                </div>
+                <div class="holding-values">
+                    <div class="holding-value">${h.value != null ? money(h.value) : '<span class="muted">value unknown</span>'}</div>
+                    ${share != null ? `<div class="holding-pl holding-share muted">${formatShare(share)} of total</div>` : ''}
+                    ${h.unrealized != null ? `<div class="holding-pl"><span class="${h.unrealized >= 0 ? 'gain' : 'loss'}">${formatSigned(h.unrealized, money)}${pct}</span><span class="muted since">since purchase</span></div>` : ''}
+                </div>`;
         }
     }
 );
@@ -498,11 +471,8 @@ function formatSignedPct(pct) {
     return `${sign}${pct.toFixed(1)} %`;
 }
 
-function formatDateTime(millis) {
-    // epoch millis -> 'dd.MM.yyyy HH:mm', local time
-    const t = new Date(millis);
-    const pad = n => String(n).padStart(2, '0');
-    return `${pad(t.getDate())}.${pad(t.getMonth() + 1)}.${t.getFullYear()} ${pad(t.getHours())}:${pad(t.getMinutes())}`;
+function formatShare(pct) {
+    return pct > 0 && pct < 0.1 ? '< 0.1 %' : `${pct.toFixed(1)} %`;
 }
 
 function formatDate(isoDate) {
